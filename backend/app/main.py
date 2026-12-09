@@ -1,4 +1,4 @@
-"""Application factory. Later slices add the remaining routers and the scheduler."""
+"""Application factory."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from app.api import devices as devices_api
 from app.api import events as events_api
 from app.api import health as health_api
 from app.api import lists as lists_api
+from app.api import rules as rules_api
+from app.api import runs as runs_api
 from app.api import ws as ws_api
 from app.api.deps import Clock
 from app.api.errors import install_handlers
@@ -24,10 +26,25 @@ from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
 from app.config import Settings
 from app.notifier import Notifier, NtfyClient, WsHub
+from app.rules.loader import RuleSet, RuleStore
+from app.rules.registry import JobContext, Registry, default_registry
+from app.rules.runner import RuleRunner, mark_interrupted_runs
+from app.rules.wiring import make_on_change
+from app.scheduler import AssistantScheduler
 from app.timeutil import utcnow
 
 
-def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+def _fix_interrupted_runs(settings: Settings) -> None:
+    conn = db.connect(settings.db_path)  # not the pool: startup must not depend on a free pooled connection
+    try:
+        mark_interrupted_runs(conn)
+    finally:
+        conn.close()
+
+
+def create_app(
+    settings: Settings | None = None, clock: Clock | None = None, registry: Registry | None = None
+) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level)
     try:
@@ -58,10 +75,22 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         app.state.ws_hub.bind_loop(asyncio.get_running_loop())
         if app.state.ntfy_http.is_closed:  # a second lifespan cycle
             app.state.ntfy_http = build_notifier(app)
+        app.state.loop = asyncio.get_running_loop()
+        await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
+        await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
+        app.state.bus.set_default_handler(app.state.runner.handle_event)
         consumer = asyncio.create_task(app.state.bus.run())
+        app.state.scheduler.pool = app.state.pool
+        app.state.scheduler.start()  # after the consumer: catch-up events need it
+        watcher = asyncio.create_task(app.state.rules.watch())
         try:
             yield
         finally:
+            watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watcher
+            await app.state.scheduler.shutdown()
+            app.state.loop = None
             app.state.ws_hub.bind_loop(None)
             await app.state.ntfy_http.aclose()
             consumer.cancel()
@@ -88,6 +117,28 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.ws_hub = WsHub()
     app.state.ws_timings = ws_api.WsTimings()
     app.state.ntfy_http = build_notifier(app)
+    # Rules: the registry is built once; plugins of later features register into it before this point.
+    app.state.registry = registry or default_registry()
+    app.state.loop = None  # set by the lifespan; RuleStore.on_change needs it
+    app.state.ruleset = RuleSet()  # last snapshot applied on the loop (apply_ruleset)
+    app.state.ruleset_hooks = []  # async callables(RuleSet) run by apply_ruleset, e.g. scheduler.rebuild
+    app.state.rules = RuleStore(settings.rules_dir, app.state.registry, make_on_change(app))
+    app.state.runner = RuleRunner(app, app.state.registry)
+
+    def job_context(now) -> JobContext:
+        return JobContext(
+            now=now,
+            settings=settings,
+            pool=app.state.pool,
+            bus=app.state.bus,
+            notifier=app.state.notifier,
+            http=app.state.ntfy_http,
+        )
+
+    app.state.scheduler = AssistantScheduler(
+        app.state.bus, app.state.pool, app.state.clock, app.state.registry, job_context=job_context
+    )
+    app.state.ruleset_hooks.append(app.state.scheduler.rebuild)
     install_handlers(app)
     app.add_middleware(ApiGuardMiddleware)
     app.include_router(health_api.router)
@@ -95,6 +146,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(devices_api.router)
     app.include_router(events_api.router)
     app.include_router(lists_api.router)
+    app.include_router(rules_api.router)
+    app.include_router(runs_api.router)
     app.include_router(ws_api.router)
     return app
 

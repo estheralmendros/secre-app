@@ -1,0 +1,15 @@
+# Ejemplo: aviso de prueba de lunes a viernes. Empieza en dry_run: pon dry_run: false para recibirlo.
+id: ejemplo-buenos-dias
+description: Example scheduled ntfy notification, in dry run
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "0 8 * * mon-fri"
+    timezone: Europe/Madrid
+then:
+  - notify:
+      title: "Buenos días"
+      body: "Son las {{ now.strftime('%H:%M') }}. El asistente funciona."
+      priority: low
+      tags: [sunny]

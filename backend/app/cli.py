@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -15,7 +14,7 @@ from pathlib import Path
 
 import segno
 
-from app import auth, db
+from app import auth, backup, db
 from app.config import Settings
 from app.timeutil import MADRID, parse_iso, utcnow
 
@@ -161,9 +160,13 @@ def cmd_migrate(_: argparse.Namespace) -> int:
 
 
 def cmd_backup(_: argparse.Namespace) -> int:
-    # backup.run_backup belongs to prd2 (section 8); until it exists the command only reports that.
-    print("La copia de seguridad cifrada todavía no está disponible en esta versión.", file=sys.stderr)
-    return 1
+    settings = _settings()
+    try:
+        path = backup.run_backup(settings, utcnow())
+    except backup.BackupError as e:
+        raise CliError(f"La copia de seguridad ha fallado: {e.message_es}.") from None
+    print(f"Copia cifrada guardada en {path}")
+    return 0
 
 
 def cmd_lists(args: argparse.Namespace) -> int:
@@ -190,24 +193,9 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     source = _settings().db_path
     if not source.exists():
         raise CliError(f"No existe la base de datos {source}")
-    target = Path(args.path)
-    tmp = target.with_name(target.name + ".tmp")
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        src = sqlite3.connect(source)
-        try:
-            dst = sqlite3.connect(tmp)
-            try:
-                src.backup(dst)  # consistent online copy, safe while the service writes
-                if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise sqlite3.DatabaseError("la copia no supera integrity_check")
-            finally:
-                dst.close()
-        finally:
-            src.close()
-        os.replace(tmp, target)
+        backup.snapshot(source, Path(args.path))
     except (sqlite3.Error, OSError) as e:
-        tmp.unlink(missing_ok=True)
         raise CliError(f"No se pudo crear la copia en {args.path}: {e}") from None
     print(f"Copia guardada en {args.path}")
     return 0

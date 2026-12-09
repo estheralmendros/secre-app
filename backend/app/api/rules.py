@@ -1,0 +1,120 @@
+"""Rules API (prd2 section 9): GET /api/v1/rules, PUT /api/v1/rules/{id}, POST /api/v1/rules/{id}/toggle.
+
+``RuleStore`` does blocking file I/O and refuses to run on the loop thread, so its calls go to a worker."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from anyio import to_thread
+from fastapi import APIRouter, Path, Request
+from fastapi.responses import JSONResponse
+from ruamel.yaml import YAML
+
+from app.api.errors import ApiError, not_found
+from app.rules.loader import LoadError, RuleNotFound
+from app.rules.model import RULE_ID_RE, Rule, RuleError
+from app.timeutil import iso_utc
+
+router = APIRouter(prefix="/api/v1/rules", tags=["rules"])
+
+MAX_RULE_BYTES = 64 * 1024
+YAML_TYPES = ("application/yaml", "application/x-yaml", "text/yaml", "text/plain")
+RuleId = Annotated[str, Path(pattern=RULE_ID_RE.pattern)]
+
+INVALID_MESSAGE = "La regla no es válida."
+INVALID_FILE_MESSAGE = "Corrige el fichero de la regla antes de activarla o desactivarla."
+
+
+def rule_item(request: Request, rule: Rule, source: str) -> dict[str, Any]:
+    next_run = request.app.state.scheduler.next_run(rule.id) if rule.enabled else None
+    return {
+        "id": rule.id,
+        "description": rule.description,
+        "enabled": rule.enabled,
+        "dry_run": rule.dry_run,
+        "priority": rule.priority,
+        "stop": rule.stop,
+        "when": rule.when.name,
+        "file": rule.source_file,
+        "next_run": None if next_run is None else iso_utc(next_run),
+        "source": source,
+    }
+
+
+def invalid_item(err: LoadError) -> dict[str, Any]:
+    return {"file": err.file, "error": err.error, "line": err.line, "source": err.source}
+
+
+@router.get("")
+def list_rules(request: Request):
+    current = request.app.state.rules.current
+    rules = sorted(current.rules, key=lambda r: (-r.priority, r.id))
+    return {
+        "rules": [rule_item(request, r, current.sources.get(r.id, "")) for r in rules],
+        "invalid": [invalid_item(e) for e in sorted(current.errors, key=lambda e: e.file)],
+    }
+
+
+def _declared_id(text: str) -> object:
+    try:
+        doc = YAML(typ="safe").load(text)
+    except Exception:  # noqa: BLE001 - any parse problem is reported by the real parser
+        return None
+    return doc.get("id") if isinstance(doc, dict) else None
+
+
+@router.put("/{rule_id}")
+async def put_rule(rule_id: RuleId, request: Request):
+    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype not in YAML_TYPES:
+        raise ApiError(
+            422, "VALIDATION_ERROR", "Datos no válidos", {"fields": {"_": "Content-Type no válido"}}
+        )
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_RULE_BYTES:
+            raise ApiError(413, "BODY_TOO_LARGE", "La petición supera el tamaño máximo permitido")
+        chunks.append(chunk)
+    try:
+        text = b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ApiError(
+            422, "RULE_INVALID", INVALID_MESSAGE, {"error": "the file is not valid UTF-8", "line": None}
+        ) from None
+    declared = _declared_id(text)
+    if isinstance(declared, str) and declared != rule_id:
+        raise ApiError(
+            422,
+            "RULE_ID_MISMATCH",
+            "El id de la regla no coincide con el de la URL.",
+            {"error": f"id '{declared}' must equal '{rule_id}'", "line": None},
+        )
+    store = request.app.state.rules
+    try:
+        rule, created = await to_thread.run_sync(store.write_rule, rule_id, text)
+    except RuleError as exc:
+        raise ApiError(
+            422, "RULE_INVALID", INVALID_MESSAGE, {"error": exc.message, "line": exc.line}
+        ) from None
+    return JSONResponse({"rule": rule_item(request, rule, text)}, status_code=201 if created else 200)
+
+
+@router.post("/{rule_id}/toggle")
+async def toggle_rule(rule_id: RuleId, request: Request):
+    store = request.app.state.rules
+    current = store.current
+    rule = next((r for r in current.rules if r.id == rule_id), None)
+    if rule is None:
+        if any(e.file == f"{rule_id}.yml" for e in current.errors):
+            raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE)
+        raise not_found("Regla")
+    try:
+        updated = await to_thread.run_sync(store.set_enabled, rule_id, not rule.enabled)
+    except RuleNotFound:
+        raise not_found("Regla") from None
+    except RuleError:
+        raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE) from None
+    return {"rule": rule_item(request, updated, store.current.sources.get(rule_id, ""))}

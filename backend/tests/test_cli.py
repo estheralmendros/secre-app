@@ -250,9 +250,23 @@ def test_snapshot_missing_db_and_unwritable_target(env, tmp_path, capsys):
 # --- backup (prd2) ----------------------------------------------------------------------------------
 
 
-def test_backup_is_registered_but_not_available_yet(env, capsys):
+def test_backup_without_configuration_fails_in_spanish(env, capsys):
     assert cli.main(["backup"]) == 1
-    assert "todavía no está disponible" in capsys.readouterr().err
+    assert "no está configurada" in capsys.readouterr().err
+
+
+def test_backup_runs_with_a_fake_age(env, conn, tmp_path, monkeypatch, capsys):
+    from tests.backup_helpers import install_fake_age
+
+    install_fake_age(tmp_path, monkeypatch)
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    monkeypatch.setenv("ASSISTANT_BACKUP_DIR", str(disk))
+    monkeypatch.setenv("ASSISTANT_BACKUP_RECIPIENT", "age1x")
+    monkeypatch.setattr("app.backup._st_dev", lambda p: 1 if p == disk else 2)
+    assert cli.main(["backup"]) == 0
+    assert "Copia cifrada guardada en" in capsys.readouterr().out
+    assert len(list(disk.glob("assistant-*.tar.age"))) == 1
 
 
 def test_no_command_is_a_usage_error():

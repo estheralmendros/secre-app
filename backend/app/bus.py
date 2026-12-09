@@ -58,6 +58,7 @@ class EventBus:
     def __init__(self, maxsize: int = 1000):
         self._queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=maxsize)
         self._handler: Handler | None = None
+        self._default: Handler | None = None
 
     def publish(self, event: Event) -> None:
         """Queue an event without waiting. Event-loop thread only; raises BusFull when the queue is full."""
@@ -71,6 +72,11 @@ class EventBus:
         for it, so BusFull is raised in the calling thread. Elsewhere it raises RuntimeError."""
         anyio.from_thread.run_sync(self.publish, event)
 
+    def set_default_handler(self, handler: Handler | None) -> None:
+        """The app's own consumer (the rule runner). It runs only while nothing was ``subscribe``d, so tests
+        and later features can still take over the single consumer slot."""
+        self._default = handler
+
     def subscribe(self, handler: Handler) -> None:
         if self._handler is not None:
             raise RuntimeError("the event bus supports exactly one consumer")
@@ -82,10 +88,11 @@ class EventBus:
             while True:
                 event = await self._queue.get()
                 try:
-                    if self._handler is None:
+                    handler = self._handler or self._default
+                    if handler is None:
                         log.info("event %s (no consumer subscribed)", event.type)
                     else:
-                        await self._handler(event)
+                        await handler(event)
                 except Exception:
                     log.exception("handler failed for event %s", event.type)
                 finally:
