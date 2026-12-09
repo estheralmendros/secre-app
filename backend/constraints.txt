@@ -1,0 +1,32 @@
+# Pins for the full runtime dependency closure of requirements.txt (direct + transitive), resolved on
+# Python 3.13 (Windows) and installable on Python 3.11 (Pi OS Bookworm). Used as
+#   pip install -r requirements.txt -c constraints.txt
+# Dev-only tools (requirements-dev.txt) are not listed here.
+annotated-types==0.8.0
+anyio==4.16.0
+apscheduler==3.10.4
+certifi==2026.11.20
+click==8.5.1
+colorama==0.4.6; sys_platform == "win32"
+fastapi==0.115.6
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.28.1
+idna==3.21
+jinja2==3.1.5
+markupsafe==3.0.4
+pydantic==2.14.4
+pydantic_core==2.50.5
+pytz==2026.6
+regex==2024.11.6
+ruamel.yaml==0.18.6
+segno==1.6.1
+six==1.17.0
+starlette==0.41.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.5
+tzlocal==5.4.5
+uvicorn==0.34.0
+watchfiles==1.0.3
+websockets==14.1

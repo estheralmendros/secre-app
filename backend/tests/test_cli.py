@@ -1,0 +1,261 @@
+import hashlib
+import json
+import sqlite3
+
+import pytest
+
+from app import auth, cli, db
+from tests.conftest import LOGIN, FakeClock
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = FakeClock()  # 2026-12-09 07:00Z = 08:00 Europe/Madrid
+    monkeypatch.setattr(cli, "utcnow", c)
+    return c
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    path = tmp_path / "data" / "assistant.db"
+    monkeypatch.setenv("ASSISTANT_DB_PATH", str(path))
+    monkeypatch.setenv("ASSISTANT_RULES_DIR", str(tmp_path / "rules"))
+    monkeypatch.setenv("ASSISTANT_TAILSCALE_LOGINS", LOGIN)
+    monkeypatch.setenv("ASSISTANT_PUBLIC_URL", "https://pi.tailnet.ts.net:8443")
+    return path
+
+
+@pytest.fixture
+def conn(env, clock):
+    assert cli.main(["migrate"]) == 0
+    c = db.connect(env)
+    yield c
+    c.close()
+
+
+def add_device(conn, clock, name):
+    code = auth.create_pairing_code(conn, name, clock())
+    device, _ = auth.redeem_pairing_code(conn, code, None, clock())
+    return device
+
+
+# --- migrate ----------------------------------------------------------------------------------------
+
+
+def test_migrate_creates_the_schema_and_is_idempotent(env, capsys):
+    assert cli.main(["migrate"]) == 0
+    assert "Migraciones aplicadas: [1]" in capsys.readouterr().out
+    c = db.connect(env)
+    assert c.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 0
+    assert cli.main(["migrate"]) == 0
+    assert "ninguna" in capsys.readouterr().out
+
+
+def test_schema_too_new_exits_1_without_touching_the_file(env, capsys):
+    env.parent.mkdir(parents=True)
+    raw = sqlite3.connect(env)
+    raw.execute("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    raw.execute("INSERT INTO schema_migrations VALUES (999, 'x')")
+    raw.commit()
+    raw.close()
+    before = hashlib.sha256(env.read_bytes()).hexdigest()
+    for argv in (["migrate"], ["devices"], ["pair", "--name", "x"], ["lists"]):
+        assert cli.main(argv) == 1
+        assert "versión más reciente" in capsys.readouterr().err
+    assert hashlib.sha256(env.read_bytes()).hexdigest() == before
+    assert not list(env.parent.glob("*-wal"))
+
+
+def test_bad_environment_exits_1(monkeypatch, env, capsys):
+    monkeypatch.setenv("ASSISTANT_TAILSCALE_LOGINS", "")
+    assert cli.main(["devices"]) == 1
+    assert "ASSISTANT_TAILSCALE_LOGINS" in capsys.readouterr().err
+
+
+# --- pair -------------------------------------------------------------------------------------------
+
+
+def test_pair_prints_code_expiry_server_qr_and_payload(conn, clock, capsys):
+    assert cli.main(["pair", "--name", "pixel-8"]) == 0
+    out = capsys.readouterr().out
+    code = conn.execute("SELECT code_hash FROM pairing_codes").fetchone()
+    assert code is not None
+    assert 'Código de emparejamiento para "pixel-8":' in out
+    shown = next(line.strip() for line in out.splitlines() if len(line.strip()) == 9 and "-" in line)
+    assert auth.hash_code(shown) == code[0]
+    assert "Caduca a las 08:05 (dentro de 5 minutos). Úsalo una sola vez." in out
+    assert "Servidor: https://pi.tailnet.ts.net:8443" in out
+    assert any(ch in out for ch in "█▀▄")  # the terminal QR
+    payload = json.dumps(
+        {"v": 1, "url": "https://pi.tailnet.ts.net:8443", "code": shown.replace("-", "")},
+        separators=(",", ":"),
+    )
+    assert f"(QR: {payload})" in out
+    assert f'En el teléfono: POST /api/v1/auth/pair {{"code": "{shown}"}}' in out
+
+
+def test_pair_code_redeems_through_the_auth_layer(conn, clock, capsys):
+    cli.main(["pair", "--name", "pixel-8"])
+    shown = next(line.strip() for line in capsys.readouterr().out.splitlines() if len(line.strip()) == 9)
+    device, token = auth.redeem_pairing_code(conn, shown, None, clock())
+    assert device.name == "pixel-8" and token
+
+
+def test_pair_requires_public_url_and_creates_nothing(conn, monkeypatch, capsys):
+    monkeypatch.delenv("ASSISTANT_PUBLIC_URL")
+    assert cli.main(["pair", "--name", "pixel-8"]) == 1
+    assert "ASSISTANT_PUBLIC_URL" in capsys.readouterr().err
+    assert conn.execute("SELECT COUNT(*) FROM pairing_codes").fetchone()[0] == 0
+
+
+def test_pair_name_taken_and_invalid(conn, clock, capsys):
+    add_device(conn, clock, "pixel-8")
+    assert cli.main(["pair", "--name", "pixel-8"]) == 1
+    assert "ya hay un dispositivo activo" in capsys.readouterr().err.lower()
+    assert cli.main(["pair", "--name", "  "]) == 1
+    assert "1 y 64" in capsys.readouterr().err
+
+
+def test_pair_without_name_is_a_usage_error(env):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["pair"])
+    assert e.value.code == 2
+
+
+def test_pair_survives_a_terminal_that_cannot_print_the_qr(conn, monkeypatch, capsys):
+    def boom(*a, **k):
+        raise UnicodeEncodeError("charmap", "█", 0, 1, "no")
+
+    monkeypatch.setattr(cli, "_qr_text", boom)
+    assert cli.main(["pair", "--name", "pixel-8"]) == 0
+    assert "(QR: " in capsys.readouterr().out
+
+
+# --- devices ----------------------------------------------------------------------------------------
+
+
+def test_devices_table_active_first_in_madrid_time(conn, clock, capsys):
+    old = add_device(conn, clock, "pixel-6")
+    clock.advance(days=1)
+    add_device(conn, clock, "tablet")
+    auth.revoke_device(conn, old.id, clock())
+    clock.advance(hours=1)
+    new = add_device(conn, clock, "pixel-8")
+    auth.touch_last_seen(conn, new.id, clock())
+    capsys.readouterr()
+    assert cli.main(["devices"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["ID", "NOMBRE", "CREADO", "ÚLTIMO", "USO", "ESTADO"]
+    assert [ln.split()[1] for ln in lines[1:]] == ["pixel-8", "tablet", "pixel-6"]
+    assert "2026-12-10 09:00" in lines[1] and "activo" in lines[1]
+    assert "revocado 2026-12-10 08:00" in lines[3]
+    assert lines[2].split()[4] == "-"  # never used
+
+
+def test_devices_empty(conn, capsys):
+    assert cli.main(["devices"]) == 0
+    assert "No hay dispositivos" in capsys.readouterr().out
+
+
+# --- revoke -----------------------------------------------------------------------------------------
+
+
+def test_revoke_by_name_and_by_id(conn, clock, capsys):
+    a = add_device(conn, clock, "pixel-8")
+    b = add_device(conn, clock, "tablet")
+    assert cli.main(["revoke", "pixel-8"]) == 0
+    assert capsys.readouterr().out.strip() == f'Dispositivo "pixel-8" (id {a.id}) revocado.'
+    assert cli.main(["revoke", str(b.id)]) == 0
+    assert f"(id {b.id}) revocado." in capsys.readouterr().out
+    assert conn.execute("SELECT COUNT(*) FROM devices WHERE revoked_at IS NOT NULL").fetchone()[0] == 2
+
+
+def test_revoke_name_matches_active_devices_only(conn, clock, capsys):
+    old = add_device(conn, clock, "pixel-8")
+    auth.revoke_device(conn, old.id, clock())
+    new = add_device(conn, clock, "pixel-8")  # same name, new device
+    assert cli.main(["revoke", "pixel-8"]) == 0
+    row = conn.execute("SELECT revoked_at FROM devices WHERE id=?", (new.id,)).fetchone()
+    assert row[0] is not None
+    assert cli.main(["revoke", "pixel-8"]) == 1  # only a revoked one is left
+    assert "No hay ningún dispositivo activo" in capsys.readouterr().err
+
+
+def test_revoke_unknown_and_already_revoked_id(conn, clock, capsys):
+    assert cli.main(["revoke", "nope"]) == 1
+    assert cli.main(["revoke", "99"]) == 1
+    capsys.readouterr()
+    d = add_device(conn, clock, "pixel-8")
+    assert cli.main(["revoke", str(d.id)]) == 0
+    assert cli.main(["revoke", str(d.id)]) == 0  # idempotent, like the API
+    assert "ya estaba revocado" in capsys.readouterr().out
+
+
+def test_revoked_token_stops_working_for_the_server(conn, clock):
+    code = auth.create_pairing_code(conn, "pixel-8", clock())
+    _, token = auth.redeem_pairing_code(conn, code, None, clock())
+    assert cli.main(["revoke", "pixel-8"]) == 0
+    assert auth.lookup_token(conn, token) is None
+
+
+# --- lists ------------------------------------------------------------------------------------------
+
+
+def test_lists_names_with_counts_and_values(conn, capsys):
+    conn.executemany(
+        "INSERT INTO lists VALUES (?,?)", [("vip", "b@x.com"), ("vip", "a@x.com"), ("work", "w")]
+    )
+    assert cli.main(["lists"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["LISTA", "VALORES"]
+    assert lines[1].split() == ["vip", "2"] and lines[2].split() == ["work", "1"]
+    assert cli.main(["lists", "vip"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["a@x.com", "b@x.com"]
+
+
+def test_lists_empty_and_unknown_and_bad_name(conn, capsys):
+    assert cli.main(["lists"]) == 0
+    assert "No hay listas" in capsys.readouterr().out
+    assert cli.main(["lists", "vip"]) == 0
+    assert 'La lista "vip" está vacía.' in capsys.readouterr().out
+    with pytest.raises(SystemExit) as e:
+        cli.main(["lists", "Bad Name"])
+    assert e.value.code == 2
+
+
+# --- snapshot ---------------------------------------------------------------------------------------
+
+
+def test_snapshot_is_a_consistent_copy(conn, clock, tmp_path, capsys):
+    add_device(conn, clock, "pixel-8")
+    target = tmp_path / "backup" / "pre-deploy.db"
+    assert cli.main(["snapshot", str(target)]) == 0
+    assert f"Copia guardada en {target}" in capsys.readouterr().out
+    copy = sqlite3.connect(target)
+    assert copy.execute("SELECT name FROM devices").fetchall() == [("pixel-8",)]
+    copy.close()
+    assert not target.with_name("pre-deploy.db.tmp").exists()
+
+
+def test_snapshot_missing_db_and_unwritable_target(env, tmp_path, capsys):
+    assert cli.main(["snapshot", str(tmp_path / "x.db")]) == 1
+    assert "No existe la base de datos" in capsys.readouterr().err
+    cli.main(["migrate"])
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    assert cli.main(["snapshot", str(blocker / "x.db")]) == 1
+    assert "No se pudo crear la copia" in capsys.readouterr().err
+
+
+# --- backup (prd2) ----------------------------------------------------------------------------------
+
+
+def test_backup_is_registered_but_not_available_yet(env, capsys):
+    assert cli.main(["backup"]) == 1
+    assert "todavía no está disponible" in capsys.readouterr().err
+
+
+def test_no_command_is_a_usage_error():
+    with pytest.raises(SystemExit) as e:
+        cli.main([])
+    assert e.value.code == 2
