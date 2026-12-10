@@ -191,6 +191,9 @@ def cmd_lists(args: argparse.Namespace) -> int:
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
     source = _settings().db_path
+    if not source.exists() and args.if_exists:
+        print(f"No hay base de datos todavía ({source}): no se hace copia")
+        return 0
     if not source.exists():
         raise CliError(f"No existe la base de datos {source}")
     try:
@@ -226,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     lp.add_argument("name", nargs="?", type=_list_name)
     lp.set_defaults(func=cmd_lists)
     sn = sub.add_parser("snapshot", help="Copia consistente (sin cifrar) de la base de datos")
+    sn.add_argument(
+        "--if-exists", action="store_true", help="si aún no hay base de datos, no hace nada (sale con 0)"
+    )
     sn.add_argument("path")
     sn.set_defaults(func=cmd_snapshot)
     args = parser.parse_args(argv)

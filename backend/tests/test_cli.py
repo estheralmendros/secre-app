@@ -247,6 +247,21 @@ def test_snapshot_missing_db_and_unwritable_target(env, tmp_path, capsys):
     assert "No se pudo crear la copia" in capsys.readouterr().err
 
 
+def test_snapshot_if_exists_skips_a_missing_db(env, tmp_path, capsys):
+    target = tmp_path / "x.db"
+    assert cli.main(["snapshot", "--if-exists", str(target)]) == 0
+    assert "No hay base de datos todavía" in capsys.readouterr().out
+    assert not target.exists()
+
+
+def test_snapshot_if_exists_still_fails_on_a_real_error(env, tmp_path, capsys):
+    cli.main(["migrate"])
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    assert cli.main(["snapshot", "--if-exists", str(blocker / "x.db")]) == 1
+    assert "No se pudo crear la copia" in capsys.readouterr().err
+
+
 # --- backup (prd2) ----------------------------------------------------------------------------------
 
 

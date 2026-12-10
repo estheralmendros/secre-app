@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Tests for deploy/setup_assistant.sh with fake apt-get, systemctl, tailscale, ntfy, useradd, visudo, install,
+# ... on PATH and a fake root tree (ASSISTANT_SETUP_ROOT).   bash deploy/tests/test_setup_assistant.sh
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+DEPLOY="$(cd "$HERE/.." && pwd)"
+SCRIPT="$DEPLOY/setup_assistant.sh"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$WORK"' EXIT
+FAKEBIN="$WORK/bin"
+R="$WORK/root"
+STATE="$WORK/state"
+CALLS="$WORK/calls"
+mkdir -p "$FAKEBIN"
+export CALLS STATE R
+REAL_PY="$(command -v python || command -v python3)"
+export REAL_PY
+
+fake() {   # fake <name> <body>: records "<name> <args>" in $CALLS, then runs the body
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "$CALLS"\n%s\n' "$1" "$2" > "$FAKEBIN/$1"
+  chmod +x "$FAKEBIN/$1"
+}
+quiet() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$FAKEBIN/$1"; chmod +x "$FAKEBIN/$1"; }   # not recorded
+
+quiet id 'case "$1" in
+  -u) echo 0 ;;
+  -gn) echo deploygrp ;;
+  pi) exit 0 ;;
+  assistant) [ -e "$STATE/assistant_user" ] ;;
+  *) exit 1 ;;
+esac'
+quiet python3 'if [ "$1" = "--version" ]; then echo "Python ${FAKE_PYVER:-3.11.2}"; else exec "$REAL_PY" "$@"; fi'
+fake useradd 'touch "$STATE/assistant_user"'
+fake apt-get 'case "$*" in
+  *"install"*ntfy*) [ -e "$R/etc/ntfy/server.yml" ] && echo "server.yml present at install" >> "$CALLS"; touch "$STATE/ntfy_pkg" ;;
+esac'
+quiet dpkg 'case "$1" in --print-architecture) echo arm64 ;; -s) [ -e "$STATE/ntfy_pkg" ] ;; esac'
+fake systemctl 'case "$1" in enable) touch "$STATE/enabled" ;; is-enabled) [ -e "$STATE/enabled" ] ;; esac'
+fake tailscale 'case "$1 $2" in
+  "status --json") cat "$STATE/ts.json" ;;
+  "serve status") cat "$STATE/serve" 2>/dev/null ;;
+  "serve --bg") echo "proxy ${4:-$3}" >> "$STATE/serve" ;;
+esac'
+fake ntfy 'case "$1 $2" in
+  "user list") [ -e "$STATE/ntfy_user" ] && echo "user assistant (role: user, tier: none)"; exit 0 ;;
+  "user add") [ -n "${NTFY_PASSWORD:-}" ] && echo "password given" >> "$CALLS"; touch "$STATE/ntfy_user" ;;
+  "token add") echo "token tk_abc123xyz created for user assistant, never expires" ;;
+esac'
+fake visudo '[ "${FAKE_VISUDO:-ok}" = ok ]'
+# The real install without -o/-g/-m (the fake root tree is owned by the test user); records the full argv.
+printf '#!/usr/bin/env bash\necho "install $*" >> "$CALLS"\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; *) args+=("$1"); shift ;; esac; done\nexec /usr/bin/install "${args[@]}"\n' > "$FAKEBIN/install"
+chmod +x "$FAKEBIN/install"
+fake chown 'exit 0'
+fake ln 'exit 0'
+# sudo -u <user> python3 -m venv <dir>: create a fake venv
+fake sudo 'if [ "$1" = -u ] && [ "$3" = python3 ]; then mkdir -p "$6/bin"; echo "#!/bin/sh" > "$6/bin/python"; chmod +x "$6/bin/python"; fi'
+quiet curl 'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; [ -n "$out" ] && echo KEY > "$out"; exit 0'
+quiet ss 'if [ -n "${FAKE_NTFY_PUBLIC:-}" ]; then echo "LISTEN 0 100 0.0.0.0:8002 0.0.0.0:*"; else echo "LISTEN 0 100 127.0.0.1:8002 0.0.0.0:*"; fi'
+quiet findmnt 'echo "$MNT"'
+quiet systemd-escape 'echo "mnt-backup.mount"'
+quiet stat 'p="$3"; if [ "${p#"$R"}" = /var/lib/assistant ] || [ -n "${FAKE_SAME_FS:-}" ]; then echo 1; else echo 2; fi'
+
+TS_JSON='{"BackendState":"Running","Self":{"DNSName":"pi.tail1234.ts.net.","UserID":42},"User":{"42":{"LoginName":"esther@example.com"}}}'
+TS_TAGGED='{"BackendState":"Running","Self":{"DNSName":"pi.tail1234.ts.net.","UserID":7,"Tags":["tag:server"]},"User":{"7":{"LoginName":"tagged-devices"}}}'
+
+PASS=0
+FAIL=0
+NAME=""
+OUT=""
+RC=0
+
+reset_env() {
+  rm -rf "$R" "$STATE" "$CALLS"
+  mkdir -p "$R/etc" "$STATE" "$WORK/mnt/backup"
+  : > "$CALLS"
+  printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_CODENAME=bookworm\nID=debian\n' > "$R/etc/os-release"
+  printf '%s' "$TS_JSON" > "$STATE/ts.json"
+  unset FAKE_PYVER FAKE_VISUDO FAKE_NTFY_PUBLIC FAKE_SAME_FS ASSISTANT_LOGINS SUDO_USER
+  export DEPLOY_USER=pi MNT="$WORK/mnt"
+}
+run() {   # run: stdout+stderr in $OUT, exit code in $RC
+  OUT="$(PATH="$FAKEBIN:/usr/bin:/bin" ASSISTANT_SETUP_ROOT="$R" bash "$SCRIPT" 2>&1)"
+  RC=$?
+}
+tree_hash() { (cd "$R" && find . -type f | sort | xargs md5sum | md5sum); }
+called() { grep -qxF "$1" "$CALLS"; }
+envfile="$R/etc/assistant/assistant.env"
+set_env() { sed -i "s|^$1=.*|$1=$2|" "$envfile"; }
+failed() { echo "FAIL  $NAME: $*"; echo "$OUT" | sed 's/^/      /'; FAIL=$((FAIL + 1)); }
+check() { if ! eval "$1"; then failed "$1"; return 1; fi; }
+t() { NAME="$1"; reset_env; }
+done_t() { echo "ok    $NAME"; PASS=$((PASS + 1)); }
+
+t "refuses without DEPLOY_USER/SUDO_USER, with root, or with an unknown account, before changing anything"
+unset DEPLOY_USER
+run
+check '[ "$RC" = 1 ]' && check '[ ! -s "$CALLS" ]' && check '[ -z "$(ls -A "$R")" ] || [ "$(ls "$R")" = etc ]' &&
+{ export DEPLOY_USER=root; run; check '[ "$RC" = 1 ]'; } && { export DEPLOY_USER=ghost; run; check '[ "$RC" = 1 ]'; } &&
+check '! grep -q "^apt-get" "$CALLS"' && done_t
+
+t "refuses on a wrong Python or OS"
+export FAKE_PYVER=3.9.2
+run
+check '[ "$RC" = 1 ]' && check '! grep -q "^apt-get" "$CALLS"' &&
+{ unset FAKE_PYVER; sed -i 's/bookworm/bullseye/' "$R/etc/os-release"; run; check '[ "$RC" = 1 ]'; } && done_t
+
+t "first run: env filled from tailscale, ntfy base-url, ownership, sudoers, serve, ntfy account"
+run
+check '[ "$RC" = 0 ]' &&
+check 'grep -qx "ASSISTANT_PUBLIC_URL=https://pi.tail1234.ts.net:8443" "$envfile"' &&
+check 'grep -qx "ASSISTANT_TAILSCALE_LOGINS=esther@example.com" "$envfile"' &&
+check 'grep -qx "ASSISTANT_NTFY_TOKEN=tk_abc123xyz" "$envfile"' &&
+check 'grep -qx "base-url: https://pi.tail1234.ts.net:8444" "$R/etc/ntfy/server.yml"' &&
+check 'grep -qx "listen-http: 127.0.0.1:8002" "$R/etc/ntfy/server.yml"' &&
+check 'called "server.yml present at install"' &&
+check 'called "apt-get install -y --no-upgrade --no-install-recommends python3-venv age curl"' &&
+check 'called "useradd --system --home-dir /var/lib/assistant --no-create-home --shell /usr/sbin/nologin assistant"' &&
+check 'called "sudo -u pi python3 -m venv $R/opt/assistant/venv"' &&
+check 'called "chown -R pi:deploygrp $R/opt/assistant"' &&
+check 'called "ntfy access assistant asistente write-only"' &&
+check 'called "password given"' && check '! grep -q "NTFY_PASSWORD" <<<"$OUT"' &&
+check 'called "tailscale serve --bg --https=8443 http://127.0.0.1:8001"' &&
+check 'called "tailscale serve --bg --https=8444 http://127.0.0.1:8002"' &&
+check 'called "systemctl enable assistant ntfy"' &&
+check 'called "systemctl daemon-reload"' &&
+check 'grep -q "https://pi.tail1234.ts.net:8443" <<<"$OUT"' &&
+check 'grep -q "ntfy user add" <<<"$OUT" && grep -q "read-only" <<<"$OUT"' && done_t
+
+t "sudoers: exact spec text, validated with visudo -cf before it is installed (mode 440)"
+run
+SUDOERS="$R/etc/sudoers.d/assistant-deploy"
+check '[ "$RC" = 0 ]' &&
+check 'grep -qxF "pi ALL=(root) NOPASSWD: /usr/bin/systemctl stop assistant, /usr/bin/systemctl start assistant, /usr/bin/systemctl restart assistant, /usr/bin/journalctl -u assistant -n 50 --no-pager, /usr/local/bin/assistant-cli" "$SUDOERS"' &&
+check 'grep -q "^visudo -cf " "$CALLS"' &&
+check '[ "$(grep -n "^visudo -cf" "$CALLS" | cut -d: -f1)" -lt "$(grep -n "^install .*sudoers.d/assistant-deploy" "$CALLS" | cut -d: -f1)" ]' &&
+check 'grep -q "^install -o root -g root -m 440 .* $SUDOERS$" "$CALLS"' && done_t
+
+t "an invalid sudoers file is never installed"
+export FAKE_VISUDO=bad
+run
+check '[ "$RC" != 0 ]' && check '[ ! -e "$R/etc/sudoers.d/assistant-deploy" ]' && done_t
+
+t "assistant-cli is COPIED with install -o root -g root -m 755, never linked"
+run
+check 'called "install -o root -g root -m 755 $DEPLOY/assistant-cli.sh $R/usr/local/bin/assistant-cli"' &&
+check '! grep -q "^ln " "$CALLS"' && check '[ -f "$R/usr/local/bin/assistant-cli" ] && [ ! -L "$R/usr/local/bin/assistant-cli" ]' && done_t
+
+t "second run: only 'already done', no file changes, no ntfy user/token creation, no second install of the CLI"
+run
+h1="$(tree_hash)"
+: > "$CALLS"
+run
+h2="$(tree_hash)"
+check '[ "$RC" = 0 ]' && check '[ "$h1" = "$h2" ]' &&
+check '! grep -q "^ntfy user add" "$CALLS"' && check '! grep -q "^ntfy token add" "$CALLS"' &&
+check '! grep -q "^useradd" "$CALLS"' && check '! grep -q "^tailscale serve --bg" "$CALLS"' &&
+check '! grep -q "assistant-cli.sh" "$CALLS"' &&
+check '! grep -qE "^  \+" <<<"$OUT"' && check '[ "$(grep -c "ok (already done)" <<<"$OUT")" -ge 8 ]' && done_t
+
+t "existing env values are kept; ASSISTANT_LOGINS is used when given"
+mkdir -p "$R/etc/assistant"
+cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_PUBLIC_URL https://custom.example:8443
+export ASSISTANT_LOGINS="a@b.com,c@d.com"
+run
+check '[ "$RC" = 0 ]' && check 'grep -qx "ASSISTANT_PUBLIC_URL=https://custom.example:8443" "$envfile"' &&
+check 'grep -qx "ASSISTANT_TAILSCALE_LOGINS=a@b.com,c@d.com" "$envfile"' && done_t
+
+t "a tagged node without ASSISTANT_LOGINS stops with a Spanish message"
+printf '%s' "$TS_TAGGED" > "$STATE/ts.json"
+run
+check '[ "$RC" != 0 ]' && check 'grep -q "ASSISTANT_LOGINS" <<<"$OUT"' && done_t
+
+t "an existing ASSISTANT_NTFY_TOKEN is never replaced and no token is created"
+mkdir -p "$R/etc/assistant"
+cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_NTFY_TOKEN tk_mine
+run
+check '[ "$RC" = 0 ]' && check 'grep -qx "ASSISTANT_NTFY_TOKEN=tk_mine" "$envfile"' && check '! grep -q "^ntfy token add" "$CALLS"' && done_t
+
+t "ntfy listening on a public address: ntfy is stopped and setup fails"
+export FAKE_NTFY_PUBLIC=1
+run
+check '[ "$RC" != 0 ]' && check 'called "systemctl stop ntfy"' && done_t
+
+t "drop-in without a backup dir: no @BACKUP_RW@, no -path, no After="
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check '! grep -q "@BACKUP_RW@" "$D"' && check 'grep -qx "ReadWritePaths=/var/lib/assistant" "$D"' &&
+check '! grep -q "^After=" "$D"' && check 'grep -qx "MemoryMax=150M" "$D"' && done_t
+
+t "drop-in with a backup dir: -<dir> and After=<mount unit>; re-run is stable"
+mkdir -p "$R/etc/assistant"
+cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_BACKUP_DIR "$WORK/mnt/backup"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check 'grep -qxF "ReadWritePaths=/var/lib/assistant -$WORK/mnt/backup" "$D"' &&
+check 'grep -qx "After=mnt-backup.mount" "$D"' && check '! grep -q "Requires=" "$D"' &&
+{ h1="$(tree_hash)"; run; [ "$h1" = "$(tree_hash)" ]; } && done_t
+
+t "a backup dir under /home, /opt/bank, /var/lib/bank or on the same filesystem is refused"
+mkdir -p "$R/etc/assistant"
+cp "$DEPLOY/assistant.env.example" "$envfile"
+ok=1
+for bad in /home/pi/backups /opt/bank/x /var/lib/bank/b; do
+  set_env ASSISTANT_BACKUP_DIR "$bad"; run
+  [ "$RC" != 0 ] && [ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ] || { ok=0; failed "$bad accepted"; }
+done
+set_env ASSISTANT_BACKUP_DIR "$WORK/mnt/backup"; export FAKE_SAME_FS=1; run
+[ "$RC" != 0 ] || { ok=0; failed "same filesystem accepted"; }
+[ "$ok" = 1 ] && done_t
+
+t "script source never mentions the finance app's host settings"
+check '! grep -inE "ufw|unattended|journald|sshd|watchdog|funnel|serve reset|/opt/bank" "$SCRIPT"' &&
+check 'bash -n "$SCRIPT"' && done_t
+
+echo "----"
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

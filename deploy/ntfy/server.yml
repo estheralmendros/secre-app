@@ -1,0 +1,8 @@
+# /etc/ntfy/server.yml - written by setup_assistant.sh BEFORE ntfy is installed, so ntfy never starts with
+# its default :80 listener. @BASE_URL@ is the node's Tailscale name: https://<name>:8444.
+base-url: @BASE_URL@
+listen-http: 127.0.0.1:8002
+behind-proxy: true
+auth-file: /var/lib/ntfy/user.db
+auth-default-access: deny-all
+cache-file: /var/cache/ntfy/cache.db
