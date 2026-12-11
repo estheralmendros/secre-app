@@ -29,6 +29,8 @@ PROTECTED = [
     ("PUT", "/api/v1/rules/some-rule"),
     ("POST", "/api/v1/rules/some-rule/toggle"),
     ("GET", "/api/v1/runs"),
+    ("GET", "/api/v1/inbox"),
+    ("GET", "/api/v1/email/status"),
     ("GET", "/api/v1/does-not-exist"),
 ]
 IDENTITY_ONLY = [("POST", "/api/v1/auth/pair")]

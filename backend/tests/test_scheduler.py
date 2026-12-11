@@ -111,7 +111,9 @@ def test_catch_up_without_a_state_row_sets_it_to_now_and_fires_nothing(settings,
 
     asyncio.run(go())
     assert sched.bus.events == []
-    assert state(conn) == dict.fromkeys(("rule:r", "builtin:backup", "builtin:prune"), "2026-12-09T07:10:00Z")
+    assert state(conn) == dict.fromkeys(
+        ("rule:r", "builtin:backup", "builtin:prune", "email:prune"), "2026-12-09T07:10:00Z"
+    )
 
 
 def test_nothing_missed_leaves_the_state_alone(settings, clock, conn):

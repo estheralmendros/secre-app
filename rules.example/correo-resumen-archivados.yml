@@ -1,0 +1,11 @@
+# Resumen semanal de lo archivado, los domingos a las 19:00 (Madrid). Empieza en dry_run.
+id: correo-resumen-archivados
+description: Send the weekly summary of archived mail
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "0 19 * * sun"
+    timezone: Europe/Madrid
+then:
+  - email.archived_summary: {}

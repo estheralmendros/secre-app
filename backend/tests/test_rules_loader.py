@@ -283,12 +283,24 @@ def test_non_empty_dir_is_not_seeded_and_files_are_never_overwritten(tmp_path):
     assert (rules / "mine.yml").read_text() == "mine: overwritten"
 
 
+EXAMPLE_IDS = [
+    "correo-newsletters",
+    "correo-resumen-anadir",
+    "correo-resumen-archivados",
+    "correo-resumen-diario",
+    "correo-silenciados",
+    "correo-vip",
+    "ejemplo-buenos-dias",
+]
+
+
 def test_the_repo_example_rule_is_valid_and_seeded_by_default(tmp_path):
     store = RuleStore(tmp_path / "rules", default_registry(), Changes())
     store.start()
     assert store.current.errors == ()
-    (rule,) = store.current.rules
-    assert (rule.id, rule.dry_run, rule.enabled) == ("ejemplo-buenos-dias", True, True)
+    assert sorted(r.id for r in store.current.rules) == EXAMPLE_IDS
+    assert all(r.dry_run and r.enabled for r in store.current.rules)
+    rule = next(r for r in store.current.rules if r.id == "ejemplo-buenos-dias")
     assert rule.when.params == {"cron": "0 8 * * mon-fri", "timezone": "Europe/Madrid"}
 
 
@@ -423,7 +435,7 @@ def test_set_enabled_converts_yaml_errors_to_rule_errors(rules_dir, monkeypatch)
 
 def test_lifespan_loads_seeds_and_applies_the_ruleset(app, settings):
     with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}):
-        assert [r.id for r in app.state.rules.current.rules] == ["ejemplo-buenos-dias"]
+        assert sorted(r.id for r in app.state.rules.current.rules) == EXAMPLE_IDS
         assert app.state.ruleset is app.state.rules.current
         assert (settings.rules_dir / "ejemplo-buenos-dias.yml").exists()
 
@@ -438,7 +450,7 @@ def test_ruleset_hooks_run_on_the_loop_for_every_change(app, settings):
     app.state.ruleset_hooks.append(hook)
     with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}):
         app.state.rules.write_rule("a", rule_text("a", then="- notify: {title: t}"))
-        assert seen[-1][1] == 2 and len(seen) == 2  # startup load, then the write
+        assert seen[-1][1] == 8 and len(seen) == 2  # startup load (7 seeded), then the write
         assert all(
             on_main is False for on_main, _ in seen
         )  # ran on the portal's loop thread, not the caller's

@@ -1,0 +1,6 @@
+From: shop@example.com
+Subject: Oferta
+Content-Type: text/html; charset=utf-8
+
+<html><head><style>p { color: red }</style><script>var x = "secret";</script></head>
+<body><p>Hola&nbsp;&amp; bienvenido &eacute;xito</p><p>Segundo</p></body></html>

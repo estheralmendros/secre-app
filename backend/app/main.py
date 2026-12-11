@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from app import __version__, auth, db
 from app.api import auth as auth_api
 from app.api import devices as devices_api
+from app.api import email as email_api
 from app.api import events as events_api
 from app.api import health as health_api
 from app.api import lists as lists_api
@@ -25,7 +26,9 @@ from app.api.errors import install_handlers
 from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
 from app.config import Settings
+from app.mail import imap
 from app.mail.accounts import load_accounts
+from app.mail.service import EmailService, EmailTimings
 from app.notifier import Notifier, NtfyClient, WsHub
 from app.rules.loader import RuleSet, RuleStore
 from app.rules.registry import JobContext, Registry, default_registry
@@ -50,7 +53,11 @@ async def _cancel(task: asyncio.Task) -> None:
 
 
 def create_app(
-    settings: Settings | None = None, clock: Clock | None = None, registry: Registry | None = None
+    settings: Settings | None = None,
+    clock: Clock | None = None,
+    registry: Registry | None = None,
+    *,
+    imap_connect: imap.ImapConnect | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level)
@@ -86,6 +93,7 @@ def create_app(
             app.state.ntfy_http = build_notifier(app)
         consumer: asyncio.Task | None = None
         watcher: asyncio.Task | None = None
+        email_service: EmailService | None = None
         try:  # starts right after the first resource exists: a startup failure releases everything too
             app.state.loop = asyncio.get_running_loop()
             await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
@@ -94,12 +102,29 @@ def create_app(
             consumer = asyncio.create_task(app.state.bus.run())
             app.state.scheduler.pool = app.state.pool
             app.state.scheduler.start()  # after the consumer: catch-up events need it
+            email_service = EmailService(
+                email_accounts,
+                pool=app.state.pool,
+                db_slot=lambda: db_slot(app),
+                bus=app.state.bus,
+                notifier=app.state.notifier,
+                clock=app.state.clock,
+                timings=app.state.email_timings,
+                connect=imap_connect or imap.connect,
+            )
+            app.state.services["email"] = email_service
+            if email_service.enabled:
+                await email_service.start()  # logins happen in the watcher tasks, never here
+            else:
+                logging.getLogger(__name__).info("email disabled")
             watcher = asyncio.create_task(app.state.rules.watch())
             yield
         finally:
             # Producers, then the consumer (an in-flight handler may notify), then httpx, then the pool.
             if watcher is not None:
                 await _cancel(watcher)
+            if email_service is not None:
+                await email_service.stop()
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
@@ -128,6 +153,7 @@ def create_app(
     app.state.pair_lockout = auth.PairLockout()
     app.state.ws_hub = WsHub()
     app.state.ws_timings = ws_api.WsTimings()
+    app.state.email_timings = EmailTimings()
     app.state.ntfy_http = build_notifier(app)
     # Rules: the registry is built once; plugins of later features register into it before this point.
     app.state.registry = registry or default_registry()
@@ -166,6 +192,8 @@ def create_app(
     app.include_router(lists_api.router)
     app.include_router(rules_api.router)
     app.include_router(runs_api.router)
+    app.include_router(email_api.status_router)
+    app.include_router(email_api.inbox_router)
     app.include_router(ws_api.router)
     return app
 

@@ -13,7 +13,7 @@ def test_health_is_public_and_reports_state(client):
         "version": __version__,
         "db": True,
         "scheduler": True,
-        "rules": {"loaded": 1, "invalid": 0},  # the seeded example rule
+        "rules": {"loaded": 7, "invalid": 0},  # the seeded example rules
     }
 
 

@@ -19,7 +19,7 @@ ORPHAN_EVENT_MIN_AGE = dt.timedelta(hours=1)  # the runner inserts an event befo
 BACKUP_FAILED_TITLE = "Copia de seguridad fallida"
 
 
-def _delete_in_batches(conn: sqlite3.Connection, table: str, where: str, params: tuple) -> int:
+def delete_in_batches(conn: sqlite3.Connection, table: str, where: str, params: tuple) -> int:
     total = 0
     while True:
         with db.transaction(conn):
@@ -37,15 +37,15 @@ def prune(conn: sqlite3.Connection, now: dt.datetime, retention_days: int) -> di
     cutoff = iso_utc(now - dt.timedelta(days=retention_days))
     day_ago = iso_utc(now - dt.timedelta(days=1))
     counts = {
-        "rule_runs": _delete_in_batches(conn, "rule_runs", "ts < ?", (cutoff,)),
-        "access_log": _delete_in_batches(conn, "access_log", "ts < ?", (cutoff,)),
-        "rule_events": _delete_in_batches(
+        "rule_runs": delete_in_batches(conn, "rule_runs", "ts < ?", (cutoff,)),
+        "access_log": delete_in_batches(conn, "access_log", "ts < ?", (cutoff,)),
+        "rule_events": delete_in_batches(
             conn,
             "rule_events",
             "ts < ? AND NOT EXISTS (SELECT 1 FROM rule_runs r WHERE r.event_id = rule_events.id)",
             (iso_utc(now - ORPHAN_EVENT_MIN_AGE),),
         ),
-        "pairing_codes": _delete_in_batches(
+        "pairing_codes": delete_in_batches(
             conn,
             "pairing_codes",
             "expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)",

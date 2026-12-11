@@ -49,7 +49,7 @@ def until(fn, timeout=3.0):
 def test_seeded_example_rule_item_shape(paired_client):
     body = paired_client.get("/api/v1/rules").json()
     assert body["invalid"] == []
-    (item,) = body["rules"]
+    (item,) = (r for r in body["rules"] if r["id"] == "ejemplo-buenos-dias")
     assert item["id"] == "ejemplo-buenos-dias" and item["when"] == "schedule"
     assert item["file"] == "ejemplo-buenos-dias.yml"
     assert item["enabled"] is True and item["dry_run"] is True
@@ -138,9 +138,15 @@ def test_sorted_by_priority_desc_then_id(paired_client):
     put(paired_client, "a", sched_rule("a", extra="priority: 5\n"))
     put(paired_client, "z", sched_rule("z", extra="priority: 9\n"))
     assert [r["id"] for r in paired_client.get("/api/v1/rules").json()["rules"]] == [
+        "correo-vip",
         "z",
         "a",
         "b",
+        "correo-newsletters",
+        "correo-resumen-anadir",
+        "correo-resumen-archivados",
+        "correo-resumen-diario",
+        "correo-silenciados",
         "ejemplo-buenos-dias",
     ]
 

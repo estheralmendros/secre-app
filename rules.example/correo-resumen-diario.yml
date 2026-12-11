@@ -1,0 +1,12 @@
+# Resumen diario del correo normal, a las 19:00 (Madrid). Empieza en dry_run.
+# Solo envía lo que correo-resumen-anadir haya encolado (esa regla también empieza en dry_run).
+id: correo-resumen-diario
+description: Send the daily digest of normal mail
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "0 19 * * *"
+    timezone: Europe/Madrid
+then:
+  - digest.send: {}

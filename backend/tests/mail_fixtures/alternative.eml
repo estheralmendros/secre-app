@@ -1,0 +1,13 @@
+From: news@example.com
+Subject: Alt
+Content-Type: multipart/alternative; boundary="BND"
+
+--BND
+Content-Type: text/plain; charset=utf-8
+
+Texto plano
+--BND
+Content-Type: text/html; charset=utf-8
+
+<p>Texto <b>html</b></p>
+--BND--

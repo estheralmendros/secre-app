@@ -1,0 +1,9 @@
+From: a@example.com
+Subject: Cortado
+Content-Type: multipart/mixed; boundary="BND"
+
+--BND
+Content-Type: text/plain; charset=utf-8
+
+Antes del corte
+--BN

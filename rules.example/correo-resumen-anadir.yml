@@ -1,0 +1,12 @@
+# Correo normal: lo añade al resumen diario (lo envía correo-resumen-diario). Empieza en dry_run.
+# Mientras esta regla esté en dry_run, el resumen diario saldrá vacío: no se encola nada. Para ver qué
+# entraría en el resumen, mira las entradas would_run de esta regla en GET /api/v1/runs.
+id: correo-resumen-anadir
+description: Queue normal mail for the daily digest
+enabled: true
+dry_run: true
+when: email.received
+if:
+  level: {matches: "^normal$"}
+then:
+  - digest.add: {}

@@ -1,0 +1,17 @@
+# Newsletters en Gmail: les pone la etiqueta Newsletters. Empieza en dry_run.
+# En cuentas IMAP normales (sin etiquetas) no hace nada: el correo se queda en INBOX y fuera del resumen.
+# Para moverlas a una carpeta, usa en su lugar (y quita la condición provider):
+#   then:
+#     - email.move: Newsletters
+id: correo-newsletters
+description: Label newsletters on Gmail accounts
+enabled: true
+dry_run: true
+when: email.received
+if:
+  all:
+    - level: {matches: "^noise$"}
+    - reason: {matches: "^newsletter$"}
+    - provider: {matches: "^gmail$"}
+then:
+  - email.label: Newsletters

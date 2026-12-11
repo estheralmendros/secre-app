@@ -270,4 +270,7 @@ def default_registry() -> Registry:
 
     builtin_jobs.register(registry)
     # --- feature plugins: call <module>.register(registry) here ---
+    from app.mail import plugin as mail_plugin
+
+    mail_plugin.register(registry)
     return registry

@@ -1,0 +1,12 @@
+From: "Ana Garcia" <Ana@Example.COM>
+To: me@example.org
+Subject: Hola   mundo
+Message-ID: <abc123@example.com>
+List-Id: <list.example.com>
+Precedence: Bulk
+Date: Wed, 09 Dec 2026 07:00:00 +0000
+Content-Type: text/plain; charset=utf-8
+
+Primer parrafo.
+
+Segundo   parrafo.

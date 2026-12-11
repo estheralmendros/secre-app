@@ -1,0 +1,15 @@
+# Correo VIP: aviso inmediato al móvil. Empieza en dry_run: pon dry_run: false cuando confíes en ella.
+id: correo-vip
+description: Immediate ntfy notification for mail from the vip list
+enabled: true
+dry_run: true
+priority: 100
+when: email.received
+if:
+  level: {matches: "^vip$"}
+then:
+  - notify:
+      title: "Correo VIP: {{ from_name or from_addr }}"
+      body: "{{ subject }}\n{{ excerpt }}"
+      priority: high
+      tags: [envelope]
