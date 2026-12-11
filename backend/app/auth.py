@@ -12,10 +12,13 @@ import sqlite3
 import threading
 from collections import deque
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app import db
 from app.timeutil import iso_utc
+
+if TYPE_CHECKING:
+    from app.notifier import WsHub
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +40,10 @@ class DeviceNameTaken(Exception):
 
 class PairingCodeInvalid(Exception):
     """Unknown, used, invalidated or expired pairing code."""
+
+
+class UnknownDevice(Exception):
+    """No device row has that id."""
 
 
 class InvalidDeviceName(ValueError):
@@ -132,12 +139,12 @@ def _name_taken(conn: sqlite3.Connection, name: str) -> bool:
 def create_pairing_code(conn: sqlite3.Connection, device_name: str, now: dt.datetime) -> str:
     """A new single-use code ``XXXX-XXXX`` valid for 5 minutes; only its hash is stored."""
     name = _clean_name(device_name)
-    if _name_taken(conn, name):
-        raise DeviceNameTaken(name)
     for _ in range(5):
         raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
         try:
             with db.transaction(conn):
+                if _name_taken(conn, name):
+                    raise DeviceNameTaken(name)
                 conn.execute(
                     "INSERT INTO pairing_codes (code_hash, device_name, created_at, expires_at) "
                     "VALUES (?,?,?,?)",
@@ -268,9 +275,12 @@ def revoke_device(
     now: dt.datetime,
     *,
     limiter: RateLimiter | None = None,
-    hub: Any = None,
+    hub: WsHub | None = None,
+    missing_ok: bool = True,
 ) -> bool:
     """Set ``revoked_at`` (the row stays for access_log). Returns False if unknown or already revoked.
+
+    With ``missing_ok=False`` an unknown id raises UnknownDevice (checked inside the transaction).
 
     With ``limiter`` its bucket is dropped; with ``hub`` (a ``notifier.WsHub``) the device's open
     WebSockets are closed with 4403. The CLI has no hub: ws.py re-checks open sockets periodically."""
@@ -278,8 +288,11 @@ def revoke_device(
         cur = conn.execute(
             "UPDATE devices SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (iso_utc(now), device_id)
         )
-    if cur.rowcount != 1:
-        return False
+        if cur.rowcount != 1:
+            known = conn.execute("SELECT 1 FROM devices WHERE id=?", (device_id,)).fetchone() is not None
+            if not known and not missing_ok:
+                raise UnknownDevice(device_id)
+            return False
     if limiter is not None:
         limiter.drop(device_id)
     if hub is not None:

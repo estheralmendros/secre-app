@@ -19,6 +19,7 @@ NTFY_TIMEOUT = 10.0
 MAX_SOCKETS = 10
 SEND_TIMEOUT = 5.0
 WS_OVER_CAP = 1013
+WS_SEND_FAILED = 1011
 
 PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5}
 
@@ -73,6 +74,7 @@ class WsHub:
         self.max_sockets = max_sockets
         self._sockets: dict[Any, int | None] = {}  # ws -> device id (None until authenticated)
         self._close_codes: dict[Any, int] = {}
+        self._tasks: set[asyncio.Task] = set()  # strong references to fire-and-forget close tasks
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def bind_loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
@@ -100,7 +102,12 @@ class WsHub:
             await asyncio.wait_for(ws.send_json(message), SEND_TIMEOUT)
         except Exception:
             log.info("dropping a WebSocket that failed to receive a broadcast")
+            if ws in self._sockets:
+                self._close_codes.setdefault(ws, WS_SEND_FAILED)  # ws.py _serve ends with it
             self.remove(ws)
+            # Close it, else the client stays connected (and pinged) but never hears again.
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(WS_SEND_FAILED), SEND_TIMEOUT)
 
     async def broadcast(self, message: dict) -> None:
         targets = [ws for ws, device_id in self._sockets.items() if device_id is not None]
@@ -108,6 +115,8 @@ class WsHub:
 
     async def close_device(self, device_id: int, code: int) -> None:
         for ws in [w for w, d in self._sockets.items() if d == device_id]:
+            if ws not in self._sockets:  # left the hub during an earlier await: its code would leak
+                continue
             self._close_codes[ws] = code
             with contextlib.suppress(Exception):
                 await ws.close(code)
@@ -123,7 +132,9 @@ class WsHub:
         except RuntimeError:
             running = None
         if running is loop:
-            loop.create_task(coro)
+            task = loop.create_task(coro)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
             return
         future = asyncio.run_coroutine_threadsafe(coro, loop)
         with contextlib.suppress(Exception):

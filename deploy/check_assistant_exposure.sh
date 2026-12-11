@@ -26,13 +26,19 @@ check_port() {   # check_port <n> <port> <what>
 check_port 1 8001 "assistant"
 check_port 2 8002 "ntfy"
 
+# serve_target <https-port>: the proxy target listed under that port's block of `tailscale serve status`.
+serve_target() {
+  awk -v p=":$1\$" '/^https?:\/\// { inblock = ($1 ~ p) } inblock && /proxy/ { print $NF; exit }'
+}
+
 # 3. tailscale serve proxies to both, and there is no Funnel.
 serve="$(tailscale serve status 2>&1 || true)"
 funnel="$(tailscale funnel status 2>&1 || true)"
 if grep -qi 'funnel on' <<<"$funnel"; then
   fail "3 tailscale Funnel activo"
-elif ! grep -q 'http://127.0.0.1:8001' <<<"$serve" || ! grep -q 'http://127.0.0.1:8002' <<<"$serve"; then
-  fail "3 tailscale serve no apunta a http://127.0.0.1:8001 y http://127.0.0.1:8002"
+elif [ "$(serve_target 8443 <<<"$serve")" != "http://127.0.0.1:8001" ] ||
+  [ "$(serve_target 8444 <<<"$serve")" != "http://127.0.0.1:8002" ]; then
+  fail "3 tailscale serve debe enviar :8443 a http://127.0.0.1:8001 y :8444 a http://127.0.0.1:8002"
 else
   pass "3 sin Funnel; tailscale serve apunta a 127.0.0.1:8001 y 127.0.0.1:8002"
 fi

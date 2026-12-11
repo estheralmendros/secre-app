@@ -113,7 +113,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                         status=101,
                         close_code=close_code,
                         duration_ms=int((time.monotonic() - started) * 1000),
-                        touch_device=False,
+                        touch_device=device is not None,
                     ),
                 )
             except Exception:

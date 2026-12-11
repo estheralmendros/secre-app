@@ -71,6 +71,11 @@ TS_SERVE=$'https://pi.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8
 run
 check '[ "$RC" = 1 ]' && check 'grep -q "^FAIL.*serve" <<<"$OUT"' && done_t
 
+t "check 3: swapped :8443 / :8444 targets are FAIL"
+TS_SERVE=$'https://pi.ts.net:8443 (tailnet only)\n|-- / proxy http://127.0.0.1:8002\nhttps://pi.ts.net:8444 (tailnet only)\n|-- / proxy http://127.0.0.1:8001'
+run
+check '[ "$RC" = 1 ]' && check 'grep -q "^FAIL.*serve" <<<"$OUT"' && done_t
+
 t "check 3: Funnel on is FAIL"
 TS_FUNNEL="https://pi.ts.net:8443 (Funnel on)"
 run

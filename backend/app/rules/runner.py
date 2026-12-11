@@ -130,6 +130,8 @@ class RuleRunner:
         now_utc = state.clock()
         now = now_utc.astimezone(MADRID)
         rules = state.rules.current.rules
+        if not any(r.enabled and r.when.matches(event) for r in rules):
+            return
         ctx = await self._eval_context(now)
         plan = await asyncio.to_thread(engine.evaluate, event, rules, ctx)
         if not plan.outcomes:
@@ -137,7 +139,10 @@ class RuleRunner:
         event_id = await self._write(insert_rule_event, event, now_utc)
         late = bool(event.data.get("late", False))
         for outcome in plan.outcomes:
-            await self._record(outcome, event, event_id, now_utc, now, late)
+            try:
+                await self._record(outcome, event, event_id, now_utc, now, late)
+            except Exception:
+                log.exception("recording rule=%s failed for event %s", outcome.rule.id, event.type)
 
     async def _record(self, outcome: RuleOutcome, event, event_id, now_utc, now, late) -> None:
         rule = outcome.rule
@@ -221,15 +226,24 @@ class RuleRunner:
             rule_writer=state.rules,
         )
         try:
-            detail = await asyncio.wait_for(spec.execute(params, actx), spec.timeout_s)
+            async with asyncio.timeout(spec.timeout_s) as deadline:
+                detail = await spec.execute(params, actx)
         except TimeoutError:
+            if not deadline.expired():
+                log.exception("action %s raised TimeoutError rule=%s", call.name, rule.id)
+                return {**entry, "status": "error", "error": "unexpected error: TimeoutError"}
             return {**entry, "status": "error", "error": f"timeout after {_fmt_timeout(spec.timeout_s)}"}
         except (ActionError, NotifyError) as exc:
             return {**entry, "status": "error", "error": str(exc)}
         except Exception as exc:
             log.exception("action %s failed rule=%s", call.name, rule.id)
             return {**entry, "status": "error", "error": f"unexpected error: {type(exc).__name__}"}
-        return {**entry, "status": "ok", "detail": dict(detail or {})}
+        try:
+            safe = json.loads(json.dumps(dict(detail or {}), default=str, ensure_ascii=False))
+        except (TypeError, ValueError, RecursionError):
+            log.exception("action %s returned an unserialisable detail rule=%s", call.name, rule.id)
+            return {**entry, "status": "error", "error": "action detail is not serialisable"}
+        return {**entry, "status": "ok", "detail": safe}
 
 
 def _load_lists(conn: sqlite3.Connection) -> dict[str, frozenset[str]]:

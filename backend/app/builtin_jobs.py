@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 import sqlite3
@@ -60,7 +61,8 @@ def _run_prune(ctx: JobContext) -> dict[str, int]:
 
 
 async def prune_job(ctx: JobContext) -> None:
-    counts = await asyncio.to_thread(_run_prune, ctx)
+    async with ctx.db_slot() if ctx.db_slot is not None else contextlib.nullcontext():
+        counts = await asyncio.to_thread(_run_prune, ctx)
     log.info("prune done %s", counts)
 
 

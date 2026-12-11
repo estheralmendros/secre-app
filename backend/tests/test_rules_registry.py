@@ -130,3 +130,9 @@ def test_schedule_matcher_checks_rule_id():
     assert r.when.matches(Event("schedule", event().ts, None, {"rule_id": "morning"}))
     assert not r.when.matches(Event("schedule", event().ts, None, {"rule_id": "other"}))
     assert not r.when.matches(event("email.received", rule_id="morning"))
+
+
+def test_job_cron_with_dom_and_dow_is_rejected():
+    reg = Registry()
+    with pytest.raises(ValueError, match="restricted day-of-month combined with a restricted day-of-week"):
+        reg.register_job("x:a", _noop, cron="0 3 1 * mon")

@@ -44,7 +44,7 @@ def resolve_path(data: Any, segments: tuple[str, ...]) -> Any:
     for seg in segments:
         if isinstance(cur, Mapping):
             cur = cur.get(seg, _MISSING)
-        elif isinstance(cur, list) and seg.isdigit():
+        elif isinstance(cur, list) and seg.isascii() and seg.isdigit():
             i = int(seg)
             cur = cur[i] if i < len(cur) else _MISSING
         else:

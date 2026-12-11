@@ -6,7 +6,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from app.rules import conditions
-from app.rules.conditions import ConditionError, compile_condition
+from app.rules.conditions import _MISSING, ConditionError, compile_condition, resolve_path
 from app.rules.model import RuleError
 from tests.rules_helpers import REG, ctx, event, madrid
 
@@ -161,3 +161,7 @@ def test_regex_timeout_is_translated_with_path(monkeypatch):
 def test_condition_error_defaults():
     e = ConditionError("m")
     assert (e.path, e.timeout, str(e)) == (None, False, "m")
+
+
+def test_unicode_digit_list_index_is_a_missing_value_not_a_crash():
+    assert resolve_path({"a": ["x"]}, ("a", "\u00b2")) is _MISSING

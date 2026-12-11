@@ -164,3 +164,61 @@ def test_limiter_wait_timeout_reaches_the_client_as_the_500_envelope(app, conn, 
             for t in tokens:
                 c.portal.call(limiter.release_on_behalf_of, t)
         assert c.get("/probe/conn").status_code == 200
+
+
+def _patch_lifecycle(app, monkeypatch, order):
+    async def run():
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            order.append("consumer")
+            raise
+
+    monkeypatch.setattr(app.state.bus, "run", run)
+    http, pool = app.state.ntfy_http, app.state.pool
+    real_aclose, real_close = http.aclose, pool.close
+
+    async def aclose():
+        order.append("http")
+        await real_aclose()
+
+    def close():
+        order.append("pool")
+        real_close()
+
+    monkeypatch.setattr(http, "aclose", aclose)
+    monkeypatch.setattr(pool, "close", close)
+
+
+def test_shutdown_stops_the_consumer_before_closing_httpx_and_the_pool(app, monkeypatch):
+    order: list[str] = []
+    _patch_lifecycle(app, monkeypatch, order)
+    with TestClient(app):
+        import time
+
+        time.sleep(0.2)  # let the consumer task start
+    assert order == ["consumer", "http", "pool"]
+
+
+def test_a_startup_failure_still_releases_every_resource(app, monkeypatch):
+    order: list[str] = []
+    _patch_lifecycle(app, monkeypatch, order)
+    tasks: list[asyncio.Task] = []
+    real_create_task = asyncio.create_task
+
+    def create_task(coro, **kw):
+        task = real_create_task(coro, **kw)
+        tasks.append(task)
+        return task
+
+    def boom():
+        raise RuntimeError("scheduler broke")
+
+    monkeypatch.setattr(asyncio, "create_task", create_task)
+    monkeypatch.setattr(app.state.scheduler, "start", boom)
+    with pytest.raises(RuntimeError, match="scheduler broke"), TestClient(app):
+        pass
+    assert app.state.pool.closed
+    assert app.state.ntfy_http.is_closed
+    consumers = [t for t in tasks if t.get_coro().__name__ == "run"]
+    assert consumers and all(t.done() for t in consumers)

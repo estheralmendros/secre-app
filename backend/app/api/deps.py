@@ -6,12 +6,11 @@ import contextlib
 import datetime as dt
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Iterator
-from typing import Any
 
 import anyio
 from fastapi import Depends, FastAPI, Request
 
-from app import db
+from app import auth, db
 from app.api.errors import ApiError
 from app.config import Settings
 
@@ -67,7 +66,7 @@ def get_conn(request: Request, _slot: None = Depends(_db_slot)) -> Iterator[sqli
         yield conn
 
 
-def require_device(request: Request) -> Any:
+def require_device(request: Request) -> auth.Device:
     """The authenticated ``Device`` the guard middleware (api/guard.py) put in ``scope["state"]["device"]``.
 
     Missing means the guard did not authenticate the request: answer 401 rather than serve it."""

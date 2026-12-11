@@ -32,11 +32,14 @@ def _settings() -> Settings:
         raise CliError(str(e)) from None
 
 
-def _connect() -> sqlite3.Connection:
+def _open() -> sqlite3.Connection:
     path = _settings().db_path
     db.check_schema_file(path)  # before connect(), which would switch the file to WAL
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = db.connect(path)
+    return db.connect(path)  # creates the directory
+
+
+def _connect() -> sqlite3.Connection:
+    conn = _open()
     db.migrate(conn)
     return conn
 
@@ -147,10 +150,7 @@ def cmd_revoke(args: argparse.Namespace) -> int:
 
 
 def cmd_migrate(_: argparse.Namespace) -> int:
-    path = _settings().db_path
-    db.check_schema_file(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = db.connect(path)
+    conn = _open()
     try:
         applied = db.migrate(conn)
     finally:
@@ -239,6 +239,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except (CliError, db.SchemaTooNewError) as e:
         print(str(e), file=sys.stderr)
+        return 1
+    except (sqlite3.Error, OSError, OverflowError) as e:
+        print(f"Error: no se pudo completar la operación ({type(e).__name__}: {e}).", file=sys.stderr)
         return 1
 
 

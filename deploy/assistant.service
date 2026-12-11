@@ -7,7 +7,7 @@ User=assistant
 Group=assistant
 EnvironmentFile=/etc/assistant/assistant.env
 WorkingDirectory=/opt/assistant/backend
-ExecStart=/opt/assistant/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1 --no-server-header --no-access-log
+ExecStart=/opt/assistant/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1 --ws-max-size 65536 --no-server-header --no-access-log
 Restart=on-failure
 RestartSec=5
 [Install]

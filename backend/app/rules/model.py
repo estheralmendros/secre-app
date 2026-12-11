@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from app.bus import EVENT_TYPE_RE, Event
+from app.bus import Event, is_valid_event_type
 
 if TYPE_CHECKING:
     from app.rules.conditions import Predicate
@@ -86,7 +86,8 @@ def node_line(node: Any, key: Any = None) -> int | None:
             return lc.key(key)[0] + 1
         return lc.item(key)[0] + 1
     except (KeyError, IndexError, TypeError, AttributeError):
-        return getattr(lc, "line", None) is not None and lc.line + 1 or None
+        line = getattr(lc, "line", None)
+        return line + 1 if line is not None else None
 
 
 def to_plain(node: Any) -> Any:
@@ -136,12 +137,12 @@ def _parse_trigger(doc: Mapping, rule_id: str, registry: Registry) -> Trigger:
     when = doc["when"]
     if isinstance(when, str):
         name, raw_params = str(when), None
-        if EVENT_TYPE_RE.fullmatch(name) is None and registry.get_trigger(name) is None:
+        if not is_valid_event_type(name) and registry.get_trigger(name) is None:
             raise _err(f"'when' is not a valid event type: {name!r}", "when", doc, "when")
         spec = registry.get_trigger(name)
         try:
             params = dict(spec.validate({})) if spec and spec.validate else {}
-        except RuleError:
+        except (RuleError, ValueError, TypeError):
             raise _err(
                 f"trigger '{name}' needs parameters: use the mapping form", "when", doc, "when"
             ) from None
@@ -162,6 +163,8 @@ def _parse_trigger(doc: Mapping, rule_id: str, registry: Registry) -> Trigger:
             params = dict(spec.validate(plain)) if spec.validate else plain
         except RuleError as exc:
             raise exc.locate(f"when.{name}", node_line(when, name)) from None
+        except (ValueError, TypeError) as exc:
+            raise _err(f"invalid parameters of trigger '{name}': {exc}", f"when.{name}", when, name) from None
     else:
         raise _err("'when' must be an event type or a {trigger: params} mapping", "when", doc, "when")
 
@@ -194,9 +197,13 @@ def _parse_then(doc: Mapping, registry: Registry) -> tuple[ActionCall, ...]:
         params = to_plain(item[name])
         try:
             spec.validate(params)
-            compiled = templates.compile_params(params)
+            compiled = templates.compile_params(params, f"{path}.{name}")
         except RuleError as exc:
             raise exc.locate(f"{path}.{name}", node_line(item, name)) from None
+        except (ValueError, TypeError) as exc:
+            raise _err(
+                f"invalid parameters of action '{name}': {exc}", f"{path}.{name}", item, name
+            ) from None
         calls.append(ActionCall(name=name, params=params, compiled=compiled))
     return tuple(calls)
 
@@ -220,8 +227,7 @@ def parse_rule(text: str, filename: str, registry: Registry) -> Rule:
     stem = filename.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     stem = stem[:-4] if stem.endswith(".yml") else stem
     if stem != rule_id:
-        raise _err(f"id '{rule_id}' must equal the file name '{stem}'", "id", doc, "id")
-    rule_id = str(rule_id)
+        raise _err(f"id '{rule_id}' does not match file name '{stem}.yml'", "id", doc, "id")
 
     description = _typed(doc, "description", "", (str,), "a string")
     if len(description) > DESCRIPTION_MAX:

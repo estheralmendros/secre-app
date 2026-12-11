@@ -20,7 +20,7 @@ from app.api import lists as lists_api
 from app.api import rules as rules_api
 from app.api import runs as runs_api
 from app.api import ws as ws_api
-from app.api.deps import Clock
+from app.api.deps import Clock, db_slot
 from app.api.errors import install_handlers
 from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
@@ -40,6 +40,12 @@ def _fix_interrupted_runs(settings: Settings) -> None:
         mark_interrupted_runs(conn)
     finally:
         conn.close()
+
+
+async def _cancel(task: asyncio.Task) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 def create_app(
@@ -75,27 +81,28 @@ def create_app(
         app.state.ws_hub.bind_loop(asyncio.get_running_loop())
         if app.state.ntfy_http.is_closed:  # a second lifespan cycle
             app.state.ntfy_http = build_notifier(app)
-        app.state.loop = asyncio.get_running_loop()
-        await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
-        await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
-        app.state.bus.set_default_handler(app.state.runner.handle_event)
-        consumer = asyncio.create_task(app.state.bus.run())
-        app.state.scheduler.pool = app.state.pool
-        app.state.scheduler.start()  # after the consumer: catch-up events need it
-        watcher = asyncio.create_task(app.state.rules.watch())
-        try:
+        consumer: asyncio.Task | None = None
+        watcher: asyncio.Task | None = None
+        try:  # starts right after the first resource exists: a startup failure releases everything too
+            app.state.loop = asyncio.get_running_loop()
+            await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
+            await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
+            app.state.bus.set_default_handler(app.state.runner.handle_event)
+            consumer = asyncio.create_task(app.state.bus.run())
+            app.state.scheduler.pool = app.state.pool
+            app.state.scheduler.start()  # after the consumer: catch-up events need it
+            watcher = asyncio.create_task(app.state.rules.watch())
             yield
         finally:
-            watcher.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await watcher
+            # Producers, then the consumer (an in-flight handler may notify), then httpx, then the pool.
+            if watcher is not None:
+                await _cancel(watcher)
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
+            if consumer is not None:
+                await _cancel(consumer)
             await app.state.ntfy_http.aclose()
-            consumer.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await consumer
             app.state.pool.close()
 
     app = FastAPI(
@@ -133,10 +140,16 @@ def create_app(
             bus=app.state.bus,
             notifier=app.state.notifier,
             http=app.state.ntfy_http,
+            db_slot=lambda: db_slot(app),
         )
 
     app.state.scheduler = AssistantScheduler(
-        app.state.bus, app.state.pool, app.state.clock, app.state.registry, job_context=job_context
+        app.state.bus,
+        app.state.pool,
+        app.state.clock,
+        app.state.registry,
+        job_context=job_context,
+        slot=lambda: db_slot(app),
     )
     app.state.ruleset_hooks.append(app.state.scheduler.rebuild)
     install_handlers(app)

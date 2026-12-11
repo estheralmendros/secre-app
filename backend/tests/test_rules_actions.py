@@ -176,3 +176,48 @@ def test_rule_disable_and_enable_edit_the_target_file(settings, clock, conn):
 def test_rule_toggle_param_must_be_a_rule_id():
     with pytest.raises(RuleError):
         parse_rule(rule_text("r", then="- rule.disable: {a: 1}"), "r.yml", registry_with_actions())
+
+
+def test_rule_toggle_literal_target_must_be_a_valid_id_at_load():
+    with pytest.raises(RuleError, match="rule id"):
+        parse_rule(rule_text("r", then='- rule.disable: "Bad Id"'), "r.yml", registry_with_actions())
+    parse_rule(rule_text("r", then='- rule.disable: "{{ target }}"'), "r.yml", registry_with_actions())
+    parse_rule(rule_text("r", then="- rule.disable: other-rule"), "r.yml", registry_with_actions())
+
+
+@respx.mock
+def test_webhook_reads_at_most_the_body_limit_from_the_stream(settings, clock, conn):
+    pulled = []
+
+    async def body():
+        for _ in range(1000):
+            pulled.append(1)
+            yield b"\xc3" * 1000  # invalid utf-8 on purpose
+
+    respx.post("https://ha.example.com/hook").mock(return_value=httpx.Response(200, content=body()))
+    row = _run_one(
+        settings, clock, conn, '- webhook: {url: "https://ha.example.com/hook"}', hosts=("ha.example.com",)
+    )
+    assert row["status"] == "ok"
+    assert len(row["result"]["actions"][0]["detail"]["body"]) <= 1024
+    assert len(pulled) < 10
+
+
+@respx.mock
+def test_webhook_truncated_multibyte_body_is_decoded_with_replacement(settings, clock, conn):
+    respx.post("https://ha.example.com/hook").mock(
+        return_value=httpx.Response(200, content=b"a" * 1023 + "é".encode())
+    )
+    row = _run_one(
+        settings, clock, conn, '- webhook: {url: "https://ha.example.com/hook"}', hosts=("ha.example.com",)
+    )
+    assert row["result"]["actions"][0]["detail"]["body"].startswith("a" * 1023)
+
+
+def test_notify_execute_rejects_an_invalid_priority_directly():
+    import asyncio
+
+    from app.rules.actions import notify
+
+    with pytest.raises(ActionError, match="invalid priority"):
+        asyncio.run(notify.execute({"title": "t", "priority": "urgent"}, None))

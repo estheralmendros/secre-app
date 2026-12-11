@@ -2,6 +2,8 @@
 
 Dec 9, 2026 · @Esther
 
+> **Note:** this is the original, partly outdated concept. The authoritative sources are `specs/core-platform/` and `CLAUDE.md`. Where they differ (Python 3.11 and Raspberry Pi OS Bookworm instead of 3.12, no Docker on the Pi, `ufw` and other host settings are never touched by this app, ~150 MB memory budget), they win.
+
 ## Vision and principles
 
 A personal assistant that lives on your Raspberry Pi. The Pi does all the work (email, calendar, search, rules), and the phone is just a lightweight window that sends context and shows results. Nothing leaves your network except the requests to your own providers (IMAP, Google Calendar/CalDAV).

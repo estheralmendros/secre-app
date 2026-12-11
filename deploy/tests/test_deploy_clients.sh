@@ -39,19 +39,24 @@ check() { if ! eval "$1"; then failed "$1"; return 1; fi; }
 t() { NAME="$1"; unset FAKE_RSYNC FAKE_REMOTE; }
 done_t() { echo "ok    $NAME"; PASS=$((PASS + 1)); }
 
-BACKEND_EXCLUDES="--exclude tests --exclude __pycache__ --exclude data --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude node_modules"
+BACKEND_EXCLUDES="--exclude /tests --exclude __pycache__ --exclude /data --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude node_modules"
 
 t "deploy.sh: upload to staging (app untouched), then run remote_deploy.sh"
 run_sh
 check '[ "$RC" = 0 ]' &&
 check 'called "ssh testpi mkdir -p $STAGING"' &&
 check 'called "rsync -az --delete $BACKEND_EXCLUDES backend/ testpi:$STAGING/backend/"' &&
-check 'called "rsync -az --delete --exclude tests deploy/ testpi:$STAGING/deploy/"' &&
+check 'called "rsync -az --delete --exclude /tests deploy/ testpi:$STAGING/deploy/"' &&
 check 'called "rsync -az --delete rules.example/ testpi:$STAGING/rules.example/"' &&
 check 'called "rsync -az version.txt testpi:$STAGING/version.txt"' &&
 check 'called "ssh testpi bash $STAGING/deploy/remote_deploy.sh $STAGING"' &&
 check '! grep -q "systemctl" "$CALLS"' &&
 check '[ "$(tail -n 1 "$CALLS")" = "ssh testpi bash $STAGING/deploy/remote_deploy.sh $STAGING" ]' && done_t
+
+t "deploy.sh: a positional <pi-host> wins over PI_HOST"
+: > "$CALLS"
+OUT="$(PATH="$FAKEBIN:/usr/bin:/bin" PI_HOST=envpi SKIP_CHECKS=1 bash "$DEPLOY/deploy.sh" argpi 2>&1)"; RC=$?
+check '[ "$RC" = 0 ]' && check 'called "ssh argpi mkdir -p $STAGING"' && check '! grep -q "envpi" "$CALLS"' && done_t
 
 t "deploy.sh: a failed upload says the app was not touched, and never runs the remote half"
 export FAKE_RSYNC=fail
@@ -77,7 +82,7 @@ check 'grep -qF "'\''backend'\'', '\''deploy'\'', '\''rules.example'\'', '\''ver
 
 t "deploy.ps1 excludes the same backend paths as deploy.sh"
 all_ok=1
-for name in tests __pycache__ data .venv .pytest_cache .ruff_cache node_modules; do
+for name in backend/tests backend/data deploy/tests __pycache__ .venv .pytest_cache .ruff_cache node_modules; do
   check 'grep -qF "'\''$name'\''" "$PS1"' || { all_ok=0; break; }
 done
 [ "$all_ok" = 1 ] && done_t

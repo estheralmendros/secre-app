@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from app.notifier import PRIORITIES
+from app.rules.actions import ActionError
 from app.rules.model import RuleError
 from app.rules.registry import ActionContext, Registry
 
@@ -39,9 +39,7 @@ def validate(params: Any) -> None:
 
 async def execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str, Any]:
     priority = params.get("priority", "default")
-    if priority not in _PRIORITIES or priority not in PRIORITIES:
-        from app.rules.actions import ActionError
-
+    if priority not in _PRIORITIES:
         raise ActionError(f"invalid priority {priority!r}")
     ntfy_id = await ctx.notifier.notify(
         params["title"],

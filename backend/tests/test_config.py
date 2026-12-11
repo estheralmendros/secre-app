@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from app.config import BACKEND_DIR, Settings
+from tests.conftest import LOGIN
 
 ROOT = Path(os.path.abspath(os.sep))
 LOGINS = {"ASSISTANT_TAILSCALE_LOGINS": "Me@Example.com"}
@@ -156,3 +157,15 @@ def test_repr_hides_secrets_and_str_too():
     assert "tk_supersecret" not in repr(s)
     assert "tk_supersecret" not in str(s)
     assert "ntfy_token" not in repr(s)
+
+
+@pytest.mark.parametrize("url", ["ftp://127.0.0.1:8002", "not a url", "http://", "127.0.0.1:8002"])
+def test_ntfy_url_must_be_an_http_url_with_a_host(tmp_path, url):
+    env = {
+        "ASSISTANT_DB_PATH": str(tmp_path / "a.db"),
+        "ASSISTANT_RULES_DIR": str(tmp_path / "rules"),
+        "ASSISTANT_TAILSCALE_LOGINS": LOGIN,
+        "ASSISTANT_NTFY_URL": url,
+    }
+    with pytest.raises(ValueError, match="ASSISTANT_NTFY_URL"):
+        Settings.from_env(env)

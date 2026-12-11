@@ -15,8 +15,8 @@ URL = "http://ntfy.test"
 
 
 class FakeWs:
-    def __init__(self, fail=False):
-        self.sent, self.closed, self.fail = [], [], fail
+    def __init__(self, fail=False, on_close=None):
+        self.sent, self.closed, self.fail, self.on_close = [], [], fail, on_close
 
     async def send_json(self, message):
         if self.fail:
@@ -25,6 +25,8 @@ class FakeWs:
 
     async def close(self, code=1000):
         self.closed.append(code)
+        if self.on_close:
+            self.on_close()
 
 
 def _ntfy(token="tk_secret"):
@@ -182,3 +184,39 @@ def test_alert_swallows_failures_and_logs_at_error(caplog):
     assert [r.levelname for r in caplog.records] == ["ERROR"]
     assert "tk_secret" not in caplog.text
     assert len(ws.sent) == 1
+
+
+def test_a_socket_that_fails_a_broadcast_is_closed_with_1011():
+    hub = WsHub()
+    bad, good = FakeWs(fail=True), FakeWs()
+    hub.add(1, bad)
+    hub.add(1, good)
+    asyncio.run(hub.broadcast({"type": "notification"}))
+    assert bad.closed == [1011] and good.closed == []
+    assert len(hub) == 1
+    assert hub.pop_close_code(bad) == 1011  # ws.py _serve then ends with this code
+
+
+def test_close_device_skips_sockets_that_already_left_the_hub():
+    hub = WsHub()
+    second = FakeWs()
+    first = FakeWs(on_close=lambda: hub.remove(second))
+    hub.add(1, first)
+    hub.add(1, second)
+    asyncio.run(hub.close_device(1, 4403))
+    assert first.closed == [4403]
+    assert second.closed == [] and hub.pop_close_code(second) is None
+
+
+def test_close_device_threadsafe_keeps_a_reference_to_its_task():
+    hub = WsHub()
+    hub.add(1, FakeWs())
+
+    async def go():
+        hub.bind_loop(asyncio.get_running_loop())
+        hub.close_device_threadsafe(1, 4403)  # on the loop thread: create_task path
+        assert len(hub._tasks) == 1
+        await asyncio.sleep(0.01)
+        assert len(hub._tasks) == 0
+
+    asyncio.run(go())

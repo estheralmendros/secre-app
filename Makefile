@@ -46,9 +46,10 @@ lint:
 format:
 	cd backend && ../$(PY) -m ruff format app tests && ../$(PY) -m ruff check --fix app tests
 
-# Never ship code that fails the tests or the linters.
+# Never ship code that fails the tests or the linters. They run here, so deploy.sh skips its own copy.
+# Pi host: `make deploy PI_HOST=<host>` (default raspberrypi).
 deploy: test lint
-	bash deploy/deploy.sh
+	SKIP_CHECKS=1 bash deploy/deploy.sh $(PI_HOST)
 
 # Optional (not part of `make test`): backend tests on the Pi's runtime, Python 3.11 + SQLite 3.40
 # (python:3.11-slim-bookworm links Debian Bookworm's libsqlite3, like Pi OS Bookworm). Needs docker.

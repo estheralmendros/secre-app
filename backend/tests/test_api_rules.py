@@ -10,6 +10,7 @@ import time
 import httpx
 import respx
 
+from app.api import rules as rules_api
 from app.bus import Event
 from app.rules.runner import insert_rule_event, insert_rule_run
 from tests.conftest import DEFAULT_NOW
@@ -122,6 +123,14 @@ def test_toggle_unknown_is_404_and_invalid_file_is_409(paired_client, settings):
     r = paired_client.post("/api/v1/rules/roto/toggle")
     assert r.status_code == 409 and r.json()["error"]["code"] == "RULE_INVALID_FILE"
     assert r.json()["error"]["message"] == "Corrige el fichero de la regla antes de activarla o desactivarla."
+
+
+def test_toggle_right_after_saving_invalid_yaml_is_409_not_404(paired_client, settings):
+    put(paired_client, "manana", sched_rule())
+    # hand edit that the watcher has not seen yet: set_enabled's own reload finds the file invalid
+    (settings.rules_dir / "manana.yml").write_text("id: manana\nwhen: x\nthen: nope\n", encoding="utf-8")
+    r = paired_client.post("/api/v1/rules/manana/toggle")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "RULE_INVALID_FILE"
 
 
 def test_sorted_by_priority_desc_then_id(paired_client):
@@ -271,9 +280,32 @@ def test_put_scheduled_rule_fire_job_ntfy_and_run_visible(app, paired_client):
         app.state.scheduler.fire_rule("aviso", DEFAULT_NOW), app.state.loop
     )
     fut.result(5)
-    assert until(lambda: paired_client.get("/api/v1/runs?rule=aviso").json()["runs"], 5.0)
+    # The run row is visible while still "running": wait for it to finish.
+    assert until(
+        lambda: [r["status"] for r in paired_client.get("/api/v1/runs?rule=aviso").json()["runs"]] == ["ok"],
+        5.0,
+    )
     (run,) = paired_client.get("/api/v1/runs?rule=aviso").json()["runs"]
     assert run["status"] == "ok" and run["dry_run"] is False
     assert run["event"]["type"] == "schedule" and run["event"]["data"]["rule_id"] == "aviso"
     assert route.called
     assert json.loads(route.calls.last.request.content)["title"].startswith("Hola ")
+
+
+def test_put_rule_id_precheck_runs_off_the_event_loop(paired_client, monkeypatch):
+    on_loop: list[bool] = []
+    real = rules_api._declared_id
+
+    def spy(text):
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real(text)
+
+    monkeypatch.setattr(rules_api, "_declared_id", spy)
+    text = 'id: other\nwhen: {schedule: {cron: "0 8 * * *"}}\nthen:\n  - notify: {title: a, body: b}\n'
+    r = paired_client.put("/api/v1/rules/mine", content=text, headers={"Content-Type": "text/yaml"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "RULE_ID_MISMATCH"
+    assert on_loop == [False]

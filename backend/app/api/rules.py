@@ -64,6 +64,19 @@ def _declared_id(text: str) -> object:
     return doc.get("id") if isinstance(doc, dict) else None
 
 
+def _check_and_write(store, rule_id: str, text: str):
+    """Worker-thread body of PUT: the YAML id pre-check (up to 64 KB to parse) and the write."""
+    declared = _declared_id(text)
+    if isinstance(declared, str) and declared != rule_id:
+        raise ApiError(
+            422,
+            "RULE_ID_MISMATCH",
+            "El id de la regla no coincide con el de la URL.",
+            {"error": f"id '{declared}' must equal '{rule_id}'", "line": None},
+        )
+    return store.write_rule(rule_id, text)
+
+
 @router.put("/{rule_id}")
 async def put_rule(rule_id: RuleId, request: Request):
     ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -84,17 +97,9 @@ async def put_rule(rule_id: RuleId, request: Request):
         raise ApiError(
             422, "RULE_INVALID", INVALID_MESSAGE, {"error": "the file is not valid UTF-8", "line": None}
         ) from None
-    declared = _declared_id(text)
-    if isinstance(declared, str) and declared != rule_id:
-        raise ApiError(
-            422,
-            "RULE_ID_MISMATCH",
-            "El id de la regla no coincide con el de la URL.",
-            {"error": f"id '{declared}' must equal '{rule_id}'", "line": None},
-        )
     store = request.app.state.rules
     try:
-        rule, created = await to_thread.run_sync(store.write_rule, rule_id, text)
+        rule, created = await to_thread.run_sync(_check_and_write, store, rule_id, text)
     except RuleError as exc:
         raise ApiError(
             422, "RULE_INVALID", INVALID_MESSAGE, {"error": exc.message, "line": exc.line}
@@ -114,6 +119,9 @@ async def toggle_rule(rule_id: RuleId, request: Request):
     try:
         updated = await to_thread.run_sync(store.set_enabled, rule_id, not rule.enabled)
     except RuleNotFound:
+        # set_enabled reloads first: a hand edit the watcher had not seen may have made the file invalid
+        if any(e.file == f"{rule_id}.yml" for e in store.current.errors):
+            raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE) from None
         raise not_found("Regla") from None
     except RuleError:
         raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE) from None

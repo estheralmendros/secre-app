@@ -25,7 +25,7 @@ $ErrorActionPreference = 'Stop'
 
 $Staging = '/opt/assistant/.deploy-staging'
 $Upload = '/opt/assistant/.deploy-upload.tgz'
-$BackendExcludes = @('tests', '__pycache__', 'data', '.venv', '.pytest_cache', '.ruff_cache', 'node_modules')
+$BackendExcludes = @('backend/tests', 'backend/data', 'deploy/tests', '__pycache__', '.venv', '.pytest_cache', '.ruff_cache', 'node_modules')
 # Windows' own bsdtar. Git for Windows may put GNU tar first on PATH, which reads "C:\..." as host "C".
 $Tar = Join-Path $env:SystemRoot 'System32\tar.exe'
 

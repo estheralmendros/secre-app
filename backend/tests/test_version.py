@@ -6,7 +6,8 @@ import app
 
 def test_version_comes_from_version_txt():
     expected = (Path(app.__file__).resolve().parents[2] / "version.txt").read_text().strip()
-    assert app.__version__ == expected == "0.1.0"
+    assert app.__version__ == expected
+    assert re.fullmatch(r"\d+\.\d+\.\d+", expected)
 
 
 def test_missing_version_file_gives_placeholder(tmp_path):

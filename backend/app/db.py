@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import datetime as dt
 import logging
 import queue
 import re
@@ -12,6 +11,8 @@ import threading
 import weakref
 from collections.abc import Iterator
 from pathlib import Path
+
+from app.timeutil import iso_utc, utcnow
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _MIGRATION_RE = re.compile(r"^(\d{4})_[\w-]+\.sql$")
@@ -246,7 +247,7 @@ def migrate(conn: sqlite3.Connection) -> list[int]:
     for version, path in _migrations():
         if version in done:
             continue
-        now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now = iso_utc(utcnow())
         script = (
             f"BEGIN IMMEDIATE;\n{path.read_text(encoding='utf-8')}\n"
             f"INSERT INTO schema_migrations (version, applied_at) VALUES ({version}, '{now}');\nCOMMIT;"

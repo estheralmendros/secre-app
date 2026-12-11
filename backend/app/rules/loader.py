@@ -22,12 +22,15 @@ from pathlib import Path
 from typing import Protocol
 
 from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
 
 from app.config import REPO_DIR
 from app.rules.model import RULE_ID_RE, Rule, RuleError, parse_rule
 from app.rules.registry import Registry
 
 log = logging.getLogger(__name__)
+
+WATCH_RETRY_S = 5.0
 
 DEBOUNCE_MS = 500
 EXAMPLE_DIR = REPO_DIR / "rules.example"
@@ -232,6 +235,7 @@ class RuleStore:
         """Set or insert ``enabled:`` keeping comments and key order (ruamel round trip)."""
         _assert_off_loop("set_enabled")
         with self._lock:
+            self._reload_locked()  # the watcher may not have seen a recent edit yet
             known = next((r for r in self._current.rules if r.id == rule_id), None)
             if known is None:
                 raise RuleNotFound(f"unknown or invalid rule {rule_id!r}")
@@ -239,7 +243,10 @@ class RuleStore:
             original = path.read_bytes().decode("utf-8")
             if known.enabled != enabled:
                 y = _yaml(original)
-                doc = y.load(original)
+                try:
+                    doc = y.load(original)
+                except YAMLError as exc:
+                    raise RuleError(f"invalid YAML: {exc}") from None
                 if "enabled" in doc:
                     doc["enabled"] = enabled
                 else:
@@ -266,10 +273,19 @@ class RuleStore:
             name = os.path.basename(path)
             return name.endswith(".yml") and not name.startswith(".")
 
-        async for _changes in watchfiles.awatch(
-            self.rules_dir, debounce=self._debounce_ms, watch_filter=only_rule_files, stop_event=stop_event
-        ):
+        while stop_event is None or not stop_event.is_set():
             try:
-                await asyncio.to_thread(self.reload)
+                async for _changes in watchfiles.awatch(
+                    self.rules_dir,
+                    debounce=self._debounce_ms,
+                    watch_filter=only_rule_files,
+                    stop_event=stop_event,
+                ):
+                    try:
+                        await asyncio.to_thread(self.reload)
+                    except Exception:
+                        log.exception("rules reload failed")
+                return
             except Exception:
-                log.exception("rules reload failed")
+                log.exception("rules watcher failed; retrying in %ss", WATCH_RETRY_S)
+                await asyncio.sleep(WATCH_RETRY_S)

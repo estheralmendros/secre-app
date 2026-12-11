@@ -1,6 +1,7 @@
 """/ws through TestClient (the real uvicorn implementation is covered by test_ws_real_server.py)."""
 
 import time
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -203,3 +204,10 @@ def test_notifier_notify_reaches_an_open_socket(paired_client):
             msg = ws.receive_json()
     assert mid == "m"
     assert msg["type"] == "notification" and msg["title"] == "Hola" and msg["rule"] == "r"
+
+
+def test_service_limits_the_websocket_message_size():
+    unit = (Path(__file__).resolve().parents[2] / "deploy" / "assistant.service").read_text()
+    assert "--ws-max-size 65536" in unit
+    real_server = Path(__file__).with_name("test_ws_real_server.py").read_text()
+    assert '"--ws-max-size"' in real_server and '"65536"' in real_server

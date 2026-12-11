@@ -1,11 +1,16 @@
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
+from apscheduler.triggers.cron import CronTrigger
+
 from app import builtin_jobs
-from app.bus import EventBus
-from app.rules.registry import JobContext
+from app.bus import BusFull, EventBus
+from app.rules.registry import JobContext, Registry
+from app.scheduler import AssistantScheduler
+from app.timeutil import MADRID
 from tests.rules_helpers import registry_with_actions
 from tests.rules_runtime import build_app, runs
 
@@ -380,3 +385,102 @@ def test_a_successful_backup_does_not_alert(settings, clock, monkeypatch):
     monkeypatch.setattr("app.backup.run_backup", lambda s, now: "ok")
     asyncio.run(builtin_jobs.backup_job(job_ctx(settings, clock, notifier)))
     notifier.alert.assert_not_awaited()
+
+
+class CountingSlot:
+    def __init__(self):
+        self.entered = 0
+
+    def __call__(self):
+        @contextlib.asynccontextmanager
+        async def slot():
+            self.entered += 1
+            yield
+
+        return slot()
+
+
+class FullBus:
+    def publish(self, event):
+        raise BusFull()
+
+
+def test_scheduler_db_work_takes_a_db_slot(app, clock):
+    slot = CountingSlot()
+    sched = AssistantScheduler(FullBus(), app.state.pool, clock, app.state.registry, slot=slot)
+    asyncio.run(sched.fire_rule("r", clock()))  # dropped event row + schedule_state upsert
+    assert slot.entered == 2
+    asyncio.run(sched.catch_up())  # schedule_state read
+    assert slot.entered >= 3
+
+
+def test_prune_job_takes_the_db_slot_of_its_context(app, settings, clock):
+    slot = CountingSlot()
+    ctx = JobContext(
+        now=clock(),
+        settings=settings,
+        pool=app.state.pool,
+        bus=None,
+        notifier=MagicMock(),
+        http=MagicMock(),
+        db_slot=slot,
+    )
+    asyncio.run(builtin_jobs.prune_job(ctx))
+    assert slot.entered == 1
+
+
+T0 = dt.datetime(2026, 12, 9, 7, 0, tzinfo=dt.UTC)
+
+
+class CountingTrigger:
+    def __init__(self, cron):
+        self.inner = CronTrigger.from_crontab(cron, timezone=MADRID)
+        self.calls = 0
+
+    def get_next_fire_time(self, previous, now):
+        self.calls += 1
+        return self.inner.get_next_fire_time(previous, now)
+
+
+def test_latest_missed_is_bounded_after_a_long_outage():
+    now = T0
+    trigger = CountingTrigger("* * * * *")
+    latest = AssistantScheduler._latest_missed(trigger, now - dt.timedelta(days=60), now)
+    assert latest == now  # the minute boundary itself
+    assert trigger.calls <= 70
+
+
+def test_latest_missed_reports_an_old_missed_run_with_one_extra_call():
+    now = T0 + dt.timedelta(hours=6)
+    trigger = CountingTrigger("30 7 * * *")  # daily 07:30 Madrid = 06:30Z; last run 3 days ago
+    last = dt.datetime(2026, 12, 6, 6, 30, tzinfo=dt.UTC)
+    missed = AssistantScheduler._latest_missed(trigger, last, now)
+    assert missed is not None and missed <= now - dt.timedelta(hours=1)
+    assert trigger.calls <= 3
+
+
+def test_shutdown_cancels_and_awaits_running_job_tasks(app, clock):
+    state = {"cancelled": False}
+
+    async def slow(ctx):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            state["cancelled"] = True
+            raise
+
+    registry = Registry()
+    registry.register_job("test:slow", slow, every_s=3600)
+
+    async def go():
+        sched = AssistantScheduler(
+            MagicMock(), app.state.pool, clock, registry, job_context=lambda now: MagicMock()
+        )
+        sched.start(catch_up=False)
+        job = asyncio.create_task(sched.fire_job("test:slow"))
+        await asyncio.sleep(0.05)
+        await sched.shutdown()
+        assert state["cancelled"]
+        await asyncio.gather(job, return_exceptions=True)
+
+    asyncio.run(go())

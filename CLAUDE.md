@@ -78,7 +78,8 @@ deploy/          assistant.service, hardening/, assistant.env.example, assistant
 - **Never create a table named `events`** (the calendar feature owns it). Single user, many devices.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
   Ruff: line length 110, `py311`. Runtime deps are exactly the 10 packages of `requirements.txt`
-  (pinned in `constraints.txt`; regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
+  (pinned in `constraints.txt`, which also pins their closure plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`
+  adds a win32-only `tzdata`; regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
 
 ## Extending (for later features)
@@ -109,9 +110,10 @@ make a rule invalid; the loader keeps the last valid version and reloads live. E
 
 ## Restore a backup
 
-On the PC: `age -d -i assistant-backup.key backup.db.age > assistant.db`. On the Pi: `sudo systemctl stop assistant`;
-copy it over `/var/lib/assistant/assistant.db` (owner `assistant`, mode 600), delete `assistant.db-wal` and
-`-shm`; `sudo assistant-cli migrate`; `sudo systemctl start assistant`; `curl -fsS http://127.0.0.1:8001/api/health`.
+On the PC (in an empty dir): `age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x` (gives `assistant.db` +
+`rules/`). On the Pi: `sudo systemctl stop assistant`; copy `assistant.db` over `/var/lib/assistant/assistant.db`
+(owner `assistant`, mode 600) and `rules/` into `/var/lib/assistant/`, delete `assistant.db-wal` and `-shm`;
+`sudo assistant-cli migrate`; `sudo systemctl start assistant`; `curl -fsS http://127.0.0.1:8001/api/health`.
 Details: `deploy/INSTALL.md`.
 
 ## Testing approach

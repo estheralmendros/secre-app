@@ -16,9 +16,11 @@ from app.timeutil import MADRID
 if TYPE_CHECKING:
     import httpx
 
+    from app.bus import EventBus
     from app.config import Settings
     from app.db import ConnectionPool
     from app.notifier import Notifier
+    from app.rules.loader import RuleWriter
     from app.rules.model import Rule
 
 TriggerValidator = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -49,9 +51,10 @@ class JobContext:
     now: datetime  # Europe/Madrid
     settings: Settings
     pool: ConnectionPool
-    bus: Any  # EventBus
+    bus: EventBus
     notifier: Notifier
     http: httpx.AsyncClient
+    db_slot: Callable[[], Any] | None = None  # async context manager factory: api.deps.db_slot(app)
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,7 @@ class ActionContext:
     settings: Settings
     notifier: Notifier
     http: httpx.AsyncClient
-    rule_writer: Any  # loader.RuleWriter (rule.enable/disable)
+    rule_writer: RuleWriter  # rule.enable/disable
 
 
 @dataclass(frozen=True)
@@ -102,6 +105,14 @@ def validate_cron(expr: str, timezone: ZoneInfo) -> None:
         for token in part.split("/")[0].split("-"):
             if token != "*" and token.lower() not in DAY_NAMES:
                 raise ValueError(f"invalid day_of_week {token!r}: use mon..sun (numbers are not accepted)")
+    dom, dow = fields[2], fields[4]
+    if dom != "*" and dow != "*":
+        raise ValueError(
+            "a restricted day-of-month combined with a restricted day-of-week is not supported "
+            "(crontab ORs them, this scheduler ANDs them): use one of the two"
+        )
+    if dow.startswith("*/"):
+        raise ValueError("a step on '*' in day_of_week is not supported: list the days, e.g. mon,wed,fri")
     try:
         CronTrigger.from_crontab(expr, timezone=timezone)
     except (ValueError, TypeError) as exc:
@@ -228,9 +239,7 @@ def _validate_schedule(params: Mapping[str, Any]) -> Mapping[str, Any]:
         if not isinstance(tz_name, str):
             raise ValueError
         tz = ZoneInfo(tz_name)
-    except (ValueError, OSError):  # ZoneInfoNotFoundError is a KeyError subclass: handled below
-        raise RuleError(f"invalid timezone {tz_name!r}") from None
-    except KeyError:
+    except (ValueError, OSError, KeyError):  # ZoneInfoNotFoundError is a KeyError subclass
         raise RuleError(f"invalid timezone {tz_name!r}") from None
     try:
         validate_cron(params["cron"], tz)
@@ -244,11 +253,7 @@ def _match_schedule(event: Event, params: Mapping[str, Any], rule_id: str) -> bo
 
 
 def default_registry() -> Registry:
-    """Registry with this feature's triggers, operators and condition keys.
-
-    NOTE for later slices: actions (notify, webhook, rule.enable, rule.disable) and the jobs
-    (builtin:backup, builtin:prune) are registered here too, by importing and calling each module's
-    ``register(registry)`` at the marked spot below."""
+    """Registry with the built-in triggers, operators, condition keys, actions and jobs."""
     from app.rules import conditions
     from app.rules.actions import notify, rule_toggle, webhook
 
@@ -261,4 +266,5 @@ def default_registry() -> Registry:
     from app import builtin_jobs
 
     builtin_jobs.register(registry)
+    # --- feature plugins: call <module>.register(registry) here ---
     return registry

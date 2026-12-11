@@ -13,6 +13,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$R/etc/assistant/assistant.env"
 FINANCE=bank   # the other app on this Pi: its directories are never used by the assistant
 
+TMP=""
+SUDOERS_TMP=""
+trap 'rm -f "$TMP" "$SUDOERS_TMP"' EXIT
 ACTED=0
 step() { echo "==> $*"; ACTED=0; }
 act() { echo "  + $*"; ACTED=1; }
@@ -26,7 +29,10 @@ put() {
   install -o root -g root -m "$1" "$2" "$3"
   act "$3"
 }
-env_value() { sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1; }
+# env_value <KEY>: last value of KEY, with one pair of surrounding quotes removed (systemd and assistant-cli do too).
+env_value() {
+  sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
+}
 # set_env_if_empty <KEY> <value>: fills the key only when it is empty or absent (never overwrites an owner's value).
 set_env_if_empty() {
   [ -z "$(env_value "$1")" ] || return 0
@@ -39,7 +45,10 @@ set_env_if_empty() {
   fi
   cat "$tmp" > "$ENV_FILE"
   rm -f "$tmp"
-  act "$1 = $2"
+  case "$1" in
+    *TOKEN*) act "$1 = (set)" ;;   # never print a secret
+    *) act "$1 = $2" ;;
+  esac
 }
 
 step "1/9 Checks (root, deploy user, Debian Bookworm, Python 3.11, Tailscale)"
@@ -71,8 +80,11 @@ print(d.get("BackendState") or "")
 end_step
 
 step "2/9 Packages"
-apt-get update -q
-apt-get install -y --no-upgrade --no-install-recommends python3-venv age curl
+if ! dpkg -s python3-venv age curl >/dev/null 2>&1; then
+  apt-get update -q
+  apt-get install -y --no-upgrade --no-install-recommends python3-venv age curl
+  act "packages python3-venv age curl"
+fi
 end_step
 
 step "3/9 User and directories"
@@ -140,14 +152,24 @@ if ! cmp -s "$TMP" "$R/etc/ntfy/server.yml" 2>/dev/null; then
   YML_CHANGED=1
 fi
 rm -f "$TMP"
+INSTALLED=0
 if ! dpkg -s ntfy >/dev/null 2>&1; then
   apt-get update -q
   apt-get install -y -o Dpkg::Options::=--force-confold ntfy
   act "package ntfy"
+  INSTALLED=1
 elif [ "$REFRESH" = 1 ]; then
   apt-get update -q
-elif [ "$YML_CHANGED" = 1 ]; then
+fi
+# The package does not necessarily start the service: enable and start it (also repairs a failed earlier run).
+if [ "$INSTALLED" = 1 ] || ! systemctl is-active --quiet ntfy 2>/dev/null; then
+  systemctl enable --now ntfy
+  act "ntfy enabled and started"
+fi
+# Independent of the above: a changed server.yml must reach a service that was already running.
+if [ "$YML_CHANGED" = 1 ] && [ "$INSTALLED" = 0 ]; then
   systemctl restart ntfy
+  act "ntfy restarted"
 fi
 listening=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -169,6 +191,10 @@ if ! ntfy user list 2>/dev/null | grep -q '^user assistant\b'; then
   NTFY_PASSWORD="$(head -c 32 /dev/urandom | base64)" ntfy user add assistant
   act "ntfy user assistant"
 fi
+# The root-run `ntfy user add` creates user.db owned by root: hand it to the service user, if both exist.
+for f in "$R/var/lib/ntfy/user.db" "$R/var/lib/ntfy/user.db-wal" "$R/var/lib/ntfy/user.db-shm"; do
+  if [ -f "$f" ] && id ntfy >/dev/null 2>&1; then chown ntfy:ntfy "$f"; fi
+done
 ntfy access assistant "$TOPIC" write-only
 if [ -z "$(env_value ASSISTANT_NTFY_TOKEN)" ]; then
   token="$(ntfy token add assistant | grep -o 'tk_[A-Za-z0-9]*' | head -n 1)"
@@ -187,10 +213,10 @@ BACKUP_DIR="$(env_value ASSISTANT_BACKUP_DIR)"
 BACKUP_DIR="${BACKUP_DIR%/}"
 DROPIN="$(sed 's/ @BACKUP_RW@$//' "$HERE/hardening/assistant.service.d-hardening.conf")"
 if [ -n "$BACKUP_DIR" ]; then
-  case "$BACKUP_DIR" in
-    /*) ;;
-    *) die "ASSISTANT_BACKUP_DIR debe ser una ruta absoluta: $BACKUP_DIR" ;;
-  esac
+  # The path is rendered with sed into a systemd unit: only plain path characters are allowed.
+  if ! printf '%s\n' "$BACKUP_DIR" | grep -Eq '^/[A-Za-z0-9._/-]+$'; then
+    die "ASSISTANT_BACKUP_DIR debe ser una ruta absoluta con solo letras, cifras, . _ - y /: $BACKUP_DIR"
+  fi
   for bad in /home "/opt/$FINANCE" "/var/lib/$FINANCE"; do
     case "$BACKUP_DIR" in
       "$bad" | "$bad"/*) die "ASSISTANT_BACKUP_DIR ($BACKUP_DIR) no puede estar bajo $bad" ;;
@@ -206,7 +232,6 @@ if [ -n "$BACKUP_DIR" ]; then
   DROPIN="$DROPIN"$'\n\n[Unit]\n'"After=$MOUNT_UNIT"   # ordering only: the service still starts without the disk
 fi
 TMP="$(mktemp)"
-trap 'rm -f "$TMP" "${SUDOERS_TMP:-}"' EXIT
 printf '%s\n' "$DROPIN" > "$TMP"
 put 644 "$HERE/assistant.service" "$R/etc/systemd/system/assistant.service"
 put 644 "$TMP" "$R/etc/systemd/system/assistant.service.d/hardening.conf"
@@ -229,10 +254,13 @@ if ! cmp -s "$SUDOERS_TMP" "$R/etc/sudoers.d/assistant-deploy" 2>/dev/null; then
   act "/etc/sudoers.d/assistant-deploy"
 fi
 if [ "$ACTED" = 1 ]; then systemctl daemon-reload; fi
-if ! systemctl is-enabled --quiet assistant ntfy 2>/dev/null; then
-  systemctl enable assistant ntfy
-  act "enabled assistant and ntfy"
-fi
+for u in assistant ntfy; do
+  if ! systemctl is-enabled --quiet "$u" 2>/dev/null; then
+    systemctl enable "$u"
+    act "enabled $u"
+  fi
+done
+if [ "$ACTED" = 1 ]; then echo "  (si el servicio assistant ya estaba en marcha: sudo systemctl restart assistant)"; fi
 end_step
 
 step "8/9 tailscale serve (:8443 -> 8001, :8444 -> 8002)"

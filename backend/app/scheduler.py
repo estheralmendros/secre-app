@@ -15,6 +15,7 @@ Everything that decides something is a plain method driven by the injected clock
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import logging
 from collections.abc import Callable
@@ -25,7 +26,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from app import db
-from app.bus import BusFull, Event
+from app.bus import BusFull, Event, EventBus
 from app.rules.loader import RuleSet
 from app.rules.registry import JobContext, JobSpec, Registry
 from app.rules.runner import insert_rule_event, insert_rule_run
@@ -36,24 +37,28 @@ log = logging.getLogger(__name__)
 RULE_PREFIX = "rule:"
 CATCH_UP_MAX_AGE = dt.timedelta(hours=1)
 DROPPED = "dropped: event queue full"
-MAX_CATCH_UP_STEPS = 200_000  # a per-minute cron over a long outage; bounds the iteration
 
 
 class AssistantScheduler:
     def __init__(
         self,
-        bus: Any,
+        bus: EventBus,
         pool: db.ConnectionPool,
         clock: Callable[[], dt.datetime],
         registry: Registry,
         *,
         job_context: Callable[[dt.datetime], JobContext] | None = None,
+        slot: Callable[[], Any] | None = None,
     ):
+        """``slot`` returns an async context manager reserving a pooled connection (``api.deps.db_slot``);
+        every pooled borrow made here waits for it, like requests do. Without it nothing is awaited."""
         self.bus = bus
         self.pool = pool
         self._clock = clock
         self._registry = registry
         self._job_context = job_context
+        self._slot = slot or contextlib.nullcontext
+        self._job_tasks: set[asyncio.Task] = set()  # running registered jobs, cancelled on shutdown
         self._scheduler: AsyncIOScheduler | None = None
         self._ruleset = RuleSet()
         self._rule_triggers: dict[str, CronTrigger] = {}
@@ -103,6 +108,11 @@ class AssistantScheduler:
         scheduler, self._scheduler = self._scheduler, None
         if scheduler is not None and scheduler.running:
             scheduler.shutdown(wait=False)
+        jobs = list(self._job_tasks)
+        for job in jobs:  # a job coroutine left running would be destroyed unawaited when the loop closes
+            job.cancel()
+        if jobs:
+            await asyncio.gather(*jobs, return_exceptions=True)
 
     async def _catch_up_logged(self) -> None:
         try:
@@ -167,8 +177,8 @@ class AssistantScheduler:
             self.bus.publish(event)
         except BusFull:
             log.error("scheduled event dropped (bus full) job=%s", job_id)
-            await asyncio.to_thread(self._record_dropped, event, rule_id, now, late)
-        await asyncio.to_thread(self._upsert_state, job_id, now)
+            await self._db(self._record_dropped, event, rule_id, now, late)
+        await self._db(self._upsert_state, job_id, now)
 
     def _record_dropped(self, event: Event, rule_id: str, now: dt.datetime, late: bool) -> None:
         with self.pool.connection() as conn, db.transaction(conn):
@@ -183,15 +193,21 @@ class AssistantScheduler:
         spec = self._registry.jobs[job_id]
         await self._call_job(spec)
         if spec.cron is not None:
-            await asyncio.to_thread(self._upsert_state, job_id, self._clock())
+            await self._db(self._upsert_state, job_id, self._clock())
 
     async def _call_job(self, spec: JobSpec) -> None:
         if self._job_context is None:
             raise RuntimeError("scheduler has no job_context: cannot run registered jobs")
+        task = asyncio.current_task()
+        if task is not None:
+            self._job_tasks.add(task)
         try:
             await spec.run(self._job_context(self._clock().astimezone(MADRID)))
         except Exception:
             log.exception("job failed job=%s", spec.job_id)
+        finally:
+            if task is not None:
+                self._job_tasks.discard(task)
 
     async def _run_interval(self, job_id: str) -> None:
         spec = self._registry.jobs[job_id]
@@ -213,7 +229,7 @@ class AssistantScheduler:
     async def catch_up(self, now: dt.datetime | None = None) -> None:
         """Startup only: fire once (late) for the most recent missed time if <= 1 h old, else skip."""
         now = now or self._clock()
-        states = await asyncio.to_thread(self._read_states)
+        states = await self._db(self._read_states)
         targets: list[tuple[str, CronTrigger]] = [
             (RULE_PREFIX + rule_id, trigger) for rule_id, trigger in self._rule_triggers.items()
         ]
@@ -223,7 +239,7 @@ class AssistantScheduler:
         for job_id, trigger in targets:
             last = states.get(job_id)
             if last is None:
-                await asyncio.to_thread(self._upsert_state, job_id, now)
+                await self._db(self._upsert_state, job_id, now)
                 continue
             missed = self._latest_missed(trigger, last, now)
             if missed is None:
@@ -235,22 +251,34 @@ class AssistantScheduler:
                     await self.fire_job(job_id)
             else:
                 log.warning("missed run skipped job=%s scheduled_for=%s", job_id, iso_utc(missed))
-                await asyncio.to_thread(self._upsert_state, job_id, now)
+                await self._db(self._upsert_state, job_id, now)
 
     @staticmethod
     def _latest_missed(trigger: CronTrigger, last: dt.datetime, now: dt.datetime) -> dt.datetime | None:
-        """Most recent scheduled time t with last < t <= now."""
-        latest = None
+        """Most recent scheduled time t with last < t <= now.
+
+        Only the last ``CATCH_UP_MAX_AGE`` is walked fire by fire (a per-minute cron after weeks of
+        downtime would otherwise block the loop). When nothing falls in that window, one lookup from
+        ``last`` still reports an older missed time, which the caller skips."""
         step = dt.timedelta(seconds=1)
-        t = trigger.get_next_fire_time(None, last + step)
-        for _ in range(MAX_CATCH_UP_STEPS):
-            if t is None or t > now:
-                break
+        start = max(last, now - CATCH_UP_MAX_AGE)
+        latest = None
+        t = trigger.get_next_fire_time(None, start + step)
+        while t is not None and t <= now:
             latest = t
             t = trigger.get_next_fire_time(latest, latest + step)
+        if latest is None and start > last:
+            t = trigger.get_next_fire_time(None, last + step)
+            if t is not None and t <= now:
+                return t
         return latest
 
     # --- schedule_state ------------------------------------------------------------------------------
+
+    async def _db(self, func: Callable[..., Any], *args: Any) -> Any:
+        """Run blocking pooled-connection work in a thread, after taking a db slot."""
+        async with self._slot():
+            return await asyncio.to_thread(func, *args)
 
     def _read_states(self) -> dict[str, dt.datetime]:
         with self.pool.connection() as conn:

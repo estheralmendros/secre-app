@@ -142,7 +142,10 @@ def test_action_timeouts_are_recorded(settings, clock, conn):
     handle(app, ev())
     assert time.monotonic() - started < 3
     (row,) = runs(conn)
-    assert [a["error"] for a in row["result"]["actions"]] == ["timeout after 0.1s", "timeout after 10s"]
+    assert [a["error"] for a in row["result"]["actions"]] == [
+        "timeout after 0.1s",
+        "unexpected error: TimeoutError",  # raised by the executor itself, not by our deadline
+    ]
     assert row["status"] == "error"
 
 
@@ -333,3 +336,73 @@ def test_clock_fixture_is_the_injected_one(settings, clock):
     assert isinstance(app.state.clock, FakeClock)
     assert httpx  # imported for respx users in test_rules_actions
     assert respx
+
+
+def test_non_json_action_detail_is_stringified_and_does_not_break_the_run(settings, clock, conn):
+    import datetime as dt
+
+    reg = registry_with_actions()
+
+    async def odd(params, actx):
+        return {"when": dt.datetime(2026, 1, 2, tzinfo=dt.UTC), "tags": {1}}
+
+    async def bad(params, actx):
+        return {"x": float("nan"), 1: object()}  # a key json.dumps accepts, a value default=str handles
+
+    reg.register_action("test.odd", lambda p: None, odd)
+    reg.register_action("test.bad", lambda p: None, bad)
+    then = "- test.odd: {}\n  - test.bad: {}\n  - test.record: {}"
+    app = build_app(settings, clock, {"r": rule_text("r", then=then)}, reg)
+    handle(app, ev())
+    (row,) = runs(conn)
+    assert row["status"] != "running"
+    statuses = [a["status"] for a in row["result"]["actions"]]
+    assert statuses[0] == "ok" and statuses[-1] == "ok"
+    assert isinstance(row["result"]["actions"][0]["detail"]["when"], str)
+
+
+def test_unserialisable_detail_is_an_action_error(settings, clock, conn):
+    reg = registry_with_actions()
+
+    async def circular(params, actx):
+        d = {}
+        d["self"] = d
+        return d
+
+    reg.register_action("test.circular", lambda p: None, circular)
+    then = "- test.circular: {}\n  - test.record: {}"
+    app = build_app(settings, clock, {"r": rule_text("r", then=then)}, reg)
+    handle(app, ev())
+    (row,) = runs(conn)
+    assert row["status"] == "error"
+    assert [a["status"] for a in row["result"]["actions"]] == ["error", "ok"]
+    assert "detail" in row["result"]["actions"][0]["error"]
+
+
+def test_a_failing_outcome_does_not_stop_the_other_rules(settings, clock, conn, monkeypatch, caplog):
+    app = build_app(settings, clock, {"a": rule_text("a"), "b": rule_text("b")})
+    runner = app.state.runner
+    real = runner._live_run
+
+    async def flaky(outcome, *args):
+        if outcome.rule.id == "a":
+            raise RuntimeError("db exploded")
+        return await real(outcome, *args)
+
+    monkeypatch.setattr(runner, "_live_run", flaky)
+    handle(app, ev(subject="x"))
+    assert [(r["rule"], r["status"]) for r in runs(conn)] == [("b", "ok")]
+    assert "db exploded" in caplog.text
+
+
+def test_event_with_no_matching_enabled_rule_skips_context_and_db(settings, clock, conn, monkeypatch):
+    app = build_app(settings, clock, {"a": rule_text("a", extra="enabled: false\n")})
+    runner = app.state.runner
+
+    async def boom(now):
+        raise AssertionError("context must not be evaluated")
+
+    monkeypatch.setattr(runner, "_eval_context", boom)
+    handle(app, ev())
+    handle(app, ev("other.thing"))
+    assert conn.execute("SELECT COUNT(*) FROM rule_events").fetchone()[0] == 0

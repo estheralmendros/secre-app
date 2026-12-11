@@ -2,6 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.errors import ApiError, envelope, install_handlers, not_found, validation
 
@@ -79,3 +80,22 @@ def test_uncaught_error_is_500_without_leaking(c):
     assert r.json() == envelope("INTERNAL_ERROR", "Error interno. Inténtalo de nuevo.")
     assert "secret" not in r.text
     assert r.headers["cache-control"] == "no-store"
+
+
+def test_unmapped_http_errors_have_spanish_messages(paired_client):
+    app = paired_client.app
+
+    @app.get("/api/v1/_t400")
+    def t400():
+        raise StarletteHTTPException(400, "There was an error parsing the body")
+
+    @app.get("/api/v1/_t418")
+    def t418():
+        raise StarletteHTTPException(418, "I am a teapot")
+
+    for path, status in (("/api/v1/_t400", 400), ("/api/v1/_t418", 418)):
+        r = paired_client.get(path)
+        assert r.status_code == status
+        message = r.json()["error"]["message"]
+        assert "error parsing" not in message and "teapot" not in message
+    assert paired_client.get("/api/v1/_t400").json()["error"]["code"] == "BAD_REQUEST"

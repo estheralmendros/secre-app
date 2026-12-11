@@ -91,7 +91,7 @@ def test_schedule_mapping_trigger_normalises_params():
         (lambda t: t.replace("then:\n  - test.record: {a: 1}\n", ""), "missing required key 'then'", 1),
         (lambda t: t + "extra: 1\n", "unknown key 'extra'", 5),
         (lambda t: t.replace("id: r1", "id: R_1"), "'id' must match", 1),
-        (lambda t: t.replace("id: r1", "id: other"), "must equal the file name", 1),
+        (lambda t: t.replace("id: r1", "id: other"), "does not match file name", 1),
         (lambda t: t + "enabled: yes please\n", "'enabled' must be a boolean", 5),
         (lambda t: t + "priority: 1001\n", "'priority' must be between", 5),
         (lambda t: t + "priority: true\n", "'priority' must be an integer", 5),
@@ -160,3 +160,48 @@ def test_condition_errors_carry_line():
 def test_unknown_operator_in_default_registry_without_actions():
     with pytest.raises(RuleError, match="unknown action"):
         parse_rule(BASE, "r1.yml", REG)
+
+
+def test_string_when_rejects_event_types_longer_than_the_bus_allows():
+    long_type = "a." + "b" * 64
+    with pytest.raises(RuleError, match="not a valid event type"):
+        parse(BASE.replace("email.received", long_type))
+
+
+def test_plugin_validator_value_errors_become_rule_errors():
+    reg = registry_with_actions()
+
+    def bad(_params):
+        raise ValueError("boom")
+
+    reg.register_action("test.bad", bad, lambda p, c: None)
+    reg.register_trigger("test.trig", bad)
+    with pytest.raises(RuleError, match="boom") as exc:
+        parse(BASE.replace("test.record: {a: 1}", "test.bad: {a: 1}"), reg=reg)
+    assert exc.value.path == "then.0.test.bad"
+    with pytest.raises(RuleError, match="boom") as exc:
+        parse(BASE.replace("when: email.received", "when:\n  test.trig: {a: 1}"), reg=reg)
+    assert exc.value.path == "when.test.trig"
+
+
+def test_template_syntax_error_carries_the_full_path():
+    text = BASE.replace("test.record: {a: 1}", 'notify: {title: "{{ oops"}')
+    assert err(text).path == "then.0.notify.title"
+
+
+@pytest.mark.parametrize(
+    "cron, message",
+    [
+        ("0 8 1 * mon", "restricted day-of-month combined with a restricted day-of-week"),
+        ("0 8 1,15 * mon-fri", "restricted day-of-month combined with a restricted day-of-week"),
+        ("0 8 * * */2", "step on '*' in day_of_week"),
+    ],
+)
+def test_cron_semantics_that_differ_from_crontab_are_rejected(cron, message):
+    text = f"id: r1\nwhen:\n  schedule: {{cron: '{cron}'}}\nthen:\n  - test.record: {{}}\n"
+    assert message in err(text).message
+
+
+def test_cron_unrestricted_or_single_restriction_still_loads():
+    for cron in ("0 8 1 * *", "0 8 * * mon-fri", "0 8 */2 * *", "0 8 * * mon/2", "0 8 1 * *"):
+        parse(f"id: r1\nwhen:\n  schedule: {{cron: '{cron}'}}\nthen:\n  - test.record: {{}}\n")

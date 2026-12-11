@@ -14,6 +14,8 @@ from app.rules.registry import ActionContext, Registry
 def validate(params: Any) -> None:
     if not isinstance(params, str) or not params:
         raise RuleError("expected a rule id, e.g. 'rule.disable: other-rule'")
+    if "{{" not in params and "{%" not in params and RULE_ID_RE.fullmatch(params) is None:
+        raise RuleError(f"invalid rule id {params!r}: must match {RULE_ID_RE.pattern}")
 
 
 def _make(enabled: bool):

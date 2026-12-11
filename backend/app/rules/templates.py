@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from jinja2 import StrictUndefined, Template, TemplateSyntaxError
+from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 
 from app.bus import Event
@@ -17,7 +18,27 @@ if TYPE_CHECKING:
 
 MAX_RENDERED_CHARS = 4096
 
-_env = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False)
+MAX_EXPONENT = 1000
+
+
+class _LimitedEnvironment(SandboxedEnvironment):
+    """Sandbox that also refuses ``*`` / ``**`` results that would allocate too much."""
+
+    intercepted_binops = frozenset({"*", "**"})
+
+    def call_binop(self, context, operator, left, right):
+        if operator == "*":
+            for seq, n in ((left, right), (right, left)):
+                if isinstance(seq, str | bytes | list | tuple) and isinstance(n, int):
+                    if len(seq) * max(n, 0) > MAX_RENDERED_CHARS:
+                        raise SecurityError("result of '*' is too large")
+        elif operator == "**":
+            if isinstance(right, int | float) and abs(right) > MAX_EXPONENT:
+                raise SecurityError("exponent is too large")
+        return super().call_binop(context, operator, left, right)
+
+
+_env = _LimitedEnvironment(undefined=StrictUndefined, autoescape=False)
 
 
 class TemplateError(Exception):

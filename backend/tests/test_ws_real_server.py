@@ -46,7 +46,18 @@ def server(tmp_path):
     }
     log = (tmp_path / "uvicorn.log").open("w")
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        [
+            sys.executable,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--ws-max-size",
+            "65536",
+        ],
         cwd=BACKEND_DIR,
         env=env,
         stdout=log,

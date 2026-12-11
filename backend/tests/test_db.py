@@ -208,3 +208,11 @@ def test_a_failing_migration_rolls_back_and_is_not_recorded(tmp_path, monkeypatc
     assert db.schema_version(c) == 0
     assert "a" not in {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
     c.close()
+
+
+def test_migrate_stamps_applied_at_in_utc_format(tmp_path):
+    c = db.connect(tmp_path / "x.db")
+    db.migrate(c)
+    stamp = c.execute("SELECT applied_at FROM schema_migrations").fetchone()[0]
+    assert len(stamp) == 20 and stamp.endswith("Z") and stamp[10] == "T"
+    c.close()

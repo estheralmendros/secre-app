@@ -28,15 +28,28 @@ quiet id 'case "$1" in
   -gn) echo deploygrp ;;
   pi) exit 0 ;;
   assistant) [ -e "$STATE/assistant_user" ] ;;
+  ntfy) exit 0 ;;
   *) exit 1 ;;
 esac'
 quiet python3 'if [ "$1" = "--version" ]; then echo "Python ${FAKE_PYVER:-3.11.2}"; else exec "$REAL_PY" "$@"; fi'
 fake useradd 'touch "$STATE/assistant_user"'
 fake apt-get 'case "$*" in
   *"install"*ntfy*) [ -e "$R/etc/ntfy/server.yml" ] && echo "server.yml present at install" >> "$CALLS"; touch "$STATE/ntfy_pkg" ;;
+  *"install"*python3-venv*) touch "$STATE/base_pkgs" ;;
 esac'
-quiet dpkg 'case "$1" in --print-architecture) echo arm64 ;; -s) [ -e "$STATE/ntfy_pkg" ] ;; esac'
-fake systemctl 'case "$1" in enable) touch "$STATE/enabled" ;; is-enabled) [ -e "$STATE/enabled" ] ;; esac'
+quiet dpkg 'case "$1" in --print-architecture) echo arm64 ;; -s) shift; for p in "$@"; do case "$p" in ntfy) [ -e "$STATE/ntfy_pkg" ] || exit 1 ;; *) [ -e "$STATE/base_pkgs" ] || exit 1 ;; esac; done ;; esac'
+# Per-unit enabled state ($STATE/enabled_<unit>) and ntfy running state ($STATE/ntfy_running).
+fake systemctl 'now=0; units=()
+for a in "$@"; do case "$a" in --now) now=1 ;; --quiet|-*) ;; *) units+=("$a") ;; esac; done
+verb="${units[0]:-}"; units=("${units[@]:1}")
+case "$verb" in
+  enable) for u in "${units[@]}"; do touch "$STATE/enabled_$u"; if [ "$now" = 1 ] && [ "$u" = ntfy ]; then touch "$STATE/ntfy_running"; fi; done ;;
+  is-enabled) for u in "${units[@]}"; do [ -e "$STATE/enabled_$u" ] || exit 1; done ;;
+  is-active) for u in "${units[@]}"; do if [ "$u" != ntfy ] || [ ! -e "$STATE/ntfy_running" ]; then exit 3; fi; done ;;
+  start|restart) for u in "${units[@]}"; do if [ "$u" = ntfy ]; then touch "$STATE/ntfy_running"; fi; done ;;
+  stop) for u in "${units[@]}"; do if [ "$u" = ntfy ]; then rm -f "$STATE/ntfy_running"; fi; done ;;
+esac
+exit 0'
 fake tailscale 'case "$1 $2" in
   "status --json") cat "$STATE/ts.json" ;;
   "serve status") cat "$STATE/serve" 2>/dev/null ;;
@@ -56,7 +69,9 @@ fake ln 'exit 0'
 # sudo -u <user> python3 -m venv <dir>: create a fake venv
 fake sudo 'if [ "$1" = -u ] && [ "$3" = python3 ]; then mkdir -p "$6/bin"; echo "#!/bin/sh" > "$6/bin/python"; chmod +x "$6/bin/python"; fi'
 quiet curl 'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done; [ -n "$out" ] && echo KEY > "$out"; exit 0'
-quiet ss 'if [ -n "${FAKE_NTFY_PUBLIC:-}" ]; then echo "LISTEN 0 100 0.0.0.0:8002 0.0.0.0:*"; else echo "LISTEN 0 100 127.0.0.1:8002 0.0.0.0:*"; fi'
+# A listener exists only while the fake ntfy service is running (package install does NOT start it).
+quiet ss '[ -e "$STATE/ntfy_running" ] || exit 0
+if [ -n "${FAKE_NTFY_PUBLIC:-}" ]; then echo "LISTEN 0 100 0.0.0.0:8002 0.0.0.0:*"; else echo "LISTEN 0 100 127.0.0.1:8002 0.0.0.0:*"; fi'
 quiet findmnt 'echo "$MNT"'
 quiet systemd-escape 'echo "mnt-backup.mount"'
 quiet stat 'p="$3"; if [ "${p#"$R"}" = /var/lib/assistant ] || [ -n "${FAKE_SAME_FS:-}" ]; then echo 1; else echo 2; fi'
@@ -122,10 +137,34 @@ check 'called "ntfy access assistant asistente write-only"' &&
 check 'called "password given"' && check '! grep -q "NTFY_PASSWORD" <<<"$OUT"' &&
 check 'called "tailscale serve --bg --https=8443 http://127.0.0.1:8001"' &&
 check 'called "tailscale serve --bg --https=8444 http://127.0.0.1:8002"' &&
-check 'called "systemctl enable assistant ntfy"' &&
+check '[ -e "$STATE/enabled_assistant" ] && [ -e "$STATE/enabled_ntfy" ]' &&
+check 'called "systemctl enable --now ntfy"' &&
 check 'called "systemctl daemon-reload"' &&
 check 'grep -q "https://pi.tail1234.ts.net:8443" <<<"$OUT"' &&
-check 'grep -q "ntfy user add" <<<"$OUT" && grep -q "read-only" <<<"$OUT"' && done_t
+check 'grep -q "ntfy user add" <<<"$OUT" && grep -q "read-only" <<<"$OUT"' &&
+check '! grep -q "tk_abc123xyz" <<<"$OUT"' && done_t
+
+t "regression: assistant is enabled even when ntfy is already enabled (is-enabled is per unit)"
+touch "$STATE/enabled_ntfy"
+run
+check '[ "$RC" = 0 ]' && check '[ -e "$STATE/enabled_assistant" ]' && done_t
+
+t "regression: ntfy is started after a fresh install, and restarted when only server.yml changed"
+run
+check '[ "$RC" = 0 ]' && check '[ -e "$STATE/ntfy_running" ]' &&
+{ echo "# stale" >> "$R/etc/ntfy/server.yml"; : > "$CALLS"; run; check '[ "$RC" = 0 ]' && check 'called "systemctl restart ntfy"'; } &&
+{ rm -f "$STATE/ntfy_running"; : > "$CALLS"; run; check '[ "$RC" = 0 ]' && check '[ -e "$STATE/ntfy_running" ]'; } && done_t
+
+t "regression: restart ntfy when REFRESH and YML_CHANGED are both set (no elif)"
+run
+rm -f "$R/etc/apt/sources.list.d/ntfy.list"; echo "# stale" >> "$R/etc/ntfy/server.yml"; : > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check 'called "systemctl restart ntfy"' && done_t
+
+t "ntfy user.db is handed to the ntfy service user when it exists"
+mkdir -p "$R/var/lib/ntfy"; : > "$R/var/lib/ntfy/user.db"
+run
+check '[ "$RC" = 0 ]' && check 'called "chown ntfy:ntfy $R/var/lib/ntfy/user.db"' && done_t
 
 t "sudoers: exact spec text, validated with visudo -cf before it is installed (mode 440)"
 run
@@ -211,6 +250,21 @@ done
 set_env ASSISTANT_BACKUP_DIR "$WORK/mnt/backup"; export FAKE_SAME_FS=1; run
 [ "$RC" != 0 ] || { ok=0; failed "same filesystem accepted"; }
 [ "$ok" = 1 ] && done_t
+
+t "a quoted backup dir is accepted; a path with a space or & is refused"
+mkdir -p "$R/etc/assistant"
+cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_BACKUP_DIR "\"$WORK/mnt/backup\""
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check 'grep -qxF "ReadWritePaths=/var/lib/assistant -$WORK/mnt/backup" "$D"' &&
+{ set_env ASSISTANT_BACKUP_DIR "/mnt/a\&b c"; run; check '[ "$RC" != 0 ]'; } && done_t
+
+t "packages are not reinstalled on a re-run"
+run
+: > "$CALLS"
+run
+check '! grep -q "^apt-get" "$CALLS"' && done_t
 
 t "script source never mentions the finance app's host settings"
 check '! grep -inE "ufw|unattended|journald|sshd|watchdog|funnel|serve reset|/opt/bank" "$SCRIPT"' &&

@@ -288,3 +288,28 @@ def test_no_command_is_a_usage_error():
     with pytest.raises(SystemExit) as e:
         cli.main([])
     assert e.value.code == 2
+
+
+@pytest.fixture
+def cli_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASSISTANT_DB_PATH", str(tmp_path / "data" / "assistant.db"))
+    monkeypatch.setenv("ASSISTANT_RULES_DIR", str(tmp_path / "rules"))
+    monkeypatch.setenv("ASSISTANT_TAILSCALE_LOGINS", LOGIN)
+
+
+def test_cli_turns_unexpected_system_errors_into_a_spanish_line(cli_env, capsys):
+    assert cli.main(["migrate"]) == 0
+    capsys.readouterr()
+    assert cli.main(["revoke", "99999999999999999999"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error") and "Traceback" not in err and len(err.strip().splitlines()) == 1
+
+
+def test_cli_turns_sqlite_errors_into_a_spanish_line(cli_env, capsys, monkeypatch):
+    def boom(_path):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db, "connect", boom)
+    assert cli.main(["devices"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error") and "database is locked" in err

@@ -47,6 +47,17 @@ if grep -nE '^\s*(source|\.|eval)\s' "$SCRIPT" >/dev/null; then failed "script s
 outside="$(awk '/^build_cmd\(\)/{f=1} f&&/^}/{f=0; next} !f && /\/opt\/assistant/ && $0 !~ /^[[:space:]]*#/' "$SCRIPT")"
 if [ -z "$outside" ]; then ok "/opt/assistant only inside build_cmd"; else failed "/opt/assistant outside build_cmd: $outside"; fi
 
+# An existing but unreadable env file, run without sudo, is reported (instead of a Python ValueError).
+UNREAD="$WORK/unreadable.env"; : > "$UNREAD"; chmod 000 "$UNREAD"
+if [ -r "$UNREAD" ]; then
+  ok "unreadable env file hint: skipped (file stays readable here, e.g. running as root)"
+elif env_unreadable "$UNREAD" 1000 && ! env_unreadable "$UNREAD" 0 && ! env_unreadable "$WORK/nope.env" 1000 && ! env_unreadable "$ENVF" 1000; then
+  ok "unreadable env file hint: only for non-root with an existing unreadable file"
+else
+  failed "unreadable env file hint"
+fi
+chmod 600 "$UNREAD"
+
 if bash -n "$SCRIPT"; then ok "bash -n"; else failed "bash -n"; fi
 echo "----"
 echo "$PASS passed, $FAIL failed"

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
-from zoneinfo import ZoneInfo
 
 from app.bus import Event
 from app.rules.model import Rule, parse_rule
 from app.rules.registry import EvalContext, default_registry
+from app.timeutil import MADRID
 
-MADRID = ZoneInfo("Europe/Madrid")
 UTC = dt.UTC
 REG = default_registry()
 
@@ -43,7 +42,7 @@ def rule(
 
 
 def registry_with_actions():
-    """default_registry plus a no-op action ``test.record`` (notify arrives in a later slice)."""
+    """default_registry plus a no-op action ``test.record``."""
     reg = default_registry()
 
     async def execute(params, actx):

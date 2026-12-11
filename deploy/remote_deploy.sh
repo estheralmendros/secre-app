@@ -16,7 +16,7 @@ APP="${ASSISTANT_APP_DIR:-/opt/assistant}"
 DATA="${ASSISTANT_DATA_DIR:-/var/lib/assistant}"
 # World-readable files (the service runs as `assistant`), whatever modes the upload carried.
 COPY=(rsync -rlt --chmod=D755,F644)
-BACKEND_EXCLUDES=(--exclude tests --exclude __pycache__ --exclude data --exclude .venv --exclude .pytest_cache
+BACKEND_EXCLUDES=(--exclude /tests --exclude __pycache__ --exclude /data --exclude .venv --exclude .pytest_cache
   --exclude .ruff_cache --exclude node_modules)
 
 # Where we are, for the recovery message on failure: none | stopped | started | deployed.
@@ -64,7 +64,7 @@ STAGE=stopped
 
 echo "==> Installing files"
 "${COPY[@]}" --delete "${BACKEND_EXCLUDES[@]}" "$STAGING/backend/" "$APP/backend/"
-"${COPY[@]}" --delete --exclude tests "$STAGING/deploy/" "$APP/deploy/"
+"${COPY[@]}" --delete --exclude /tests "$STAGING/deploy/" "$APP/deploy/"
 "${COPY[@]}" --delete "$STAGING/rules.example/" "$APP/rules.example/"
 rsync -rlt --chmod=F644 "$STAGING/version.txt" "$APP/version.txt"
 
@@ -81,7 +81,7 @@ STAGE=started
 
 echo "==> Health check"
 for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8001/api/health; then
+  if curl -fsS --max-time 2 http://127.0.0.1:8001/api/health; then
     echo
     echo "healthy"
     STAGE=deployed

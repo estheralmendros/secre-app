@@ -27,10 +27,12 @@ Everything listens on 127.0.0.1 only. Never use Funnel, `tailscale serve reset` 
    `ASSISTANT_TAILSCALE_LOGINS`.
 6. **Re-run setup** (`sudo bash setup_assistant.sh`): it renders the backup path into the sandbox drop-in.
    Changing `ASSISTANT_BACKUP_DIR` later always requires re-running setup; otherwise the backup fails with
-   "not writable by the service; re-run setup_assistant.sh".
-7. **Deploy** from the PC: `bash deploy/deploy.sh <pi-host>` (or `.\deploy\deploy.ps1 -PiHost <pi-host>`).
+   "not writable by the service; re-run setup_assistant.sh". Setup never restarts a running service, so after
+   changing the env file or the drop-in run `sudo systemctl restart assistant`.
+7. **Deploy** from the PC: `bash deploy/deploy.sh <pi-host>` (or `make deploy PI_HOST=<pi-host>`, or `.\deploy\deploy.ps1 -PiHost <pi-host>`).
    The first deploy starts the service.
-8. **Check exposure** on the Pi: `sudo bash /opt/assistant/deploy/check_assistant_exposure.sh`.
+8. **Check exposure** on the Pi, from the root-owned checkout you ran setup from (never from `/opt/assistant`,
+   which the deploy user can write): `sudo bash <that-dir>/deploy/check_assistant_exposure.sh`.
 9. **Pair the phone**: `sudo assistant-cli pair --name <device>` and scan the QR.
 10. **Phone notifications**: create a read-only ntfy user (you choose the password):
     `sudo ntfy user add <name>` and `sudo ntfy access <name> asistente read-only`, then subscribe in the ntfy
@@ -48,11 +50,18 @@ whether the service is stopped or unhealthy, with the journal command and the sn
 ## Restore
 
 1. Stop the service: `sudo systemctl stop assistant`.
-2. Copy the snapshot (or decrypt a backup on the PC with
-   `age -d -i assistant-backup.key backup.db.age > assistant.db`) over `/var/lib/assistant/assistant.db`,
-   owner `assistant`, mode 600, and remove any `assistant.db-wal` / `assistant.db-shm` next to it.
+2. Restore the files. From a backup, decrypt it on the PC in an empty directory:
+   `age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x` (it holds `assistant.db` and `rules/`).
+   Copy `assistant.db` (or the `pre-deploy.db` snapshot) over `/var/lib/assistant/assistant.db`, owner
+   `assistant`, mode 600, copy `rules/` into `/var/lib/assistant/` (owner `assistant`), and remove any
+   `assistant.db-wal` / `assistant.db-shm` next to the database.
 3. `sudo assistant-cli migrate`, then `sudo systemctl start assistant` and
    `curl -fsS http://127.0.0.1:8001/api/health`.
+
+## Updating ntfy
+
+ntfy comes from its official apt repository and is never upgraded automatically by setup. Update it by hand:
+`sudo apt-get install --only-upgrade ntfy`, then `sudo systemctl restart ntfy`.
 
 ## Rollback of the sandbox
 

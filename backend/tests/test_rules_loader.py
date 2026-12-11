@@ -69,7 +69,7 @@ def test_invalid_files_are_isolated_and_reported(rules_dir, caplog):
     assert [r.id for r in cur.rules] == ["good"]
     errors = {e.file: e for e in cur.errors}
     assert set(errors) == {"bad.yml", "broken.yml", "mismatch.yml"}
-    assert "must equal the file name 'mismatch'" in errors["mismatch.yml"].error
+    assert errors["mismatch.yml"].error == "id 'other-id' does not match file name 'mismatch.yml'"
     assert errors["bad.yml"].line is not None and errors["bad.yml"].source.startswith("id: bad")
     assert "invalid rule file=bad.yml" in caplog.text
     assert cur.sources == {"good": rule_text("good")}
@@ -146,7 +146,7 @@ def test_write_rule_rejects_invalid_text_and_leaves_the_file_alone(rules_dir):
     before = (rules_dir / "a.yml").read_bytes()
     with pytest.raises(RuleError):
         store.write_rule("a", "id: a\nwhen: x.y\nthen: []\n")
-    with pytest.raises(RuleError, match="must equal the file name"):
+    with pytest.raises(RuleError, match="does not match file name"):
         store.write_rule("a", rule_text("b"))
     with pytest.raises(RuleError):
         store.write_rule("../evil", rule_text("evil"))
@@ -365,6 +365,57 @@ def test_write_rule_followed_by_the_watcher_event_is_exactly_one_change(rules_di
             await task
 
     asyncio.run(scenario())
+
+
+def test_watch_survives_awatch_failures_and_keeps_reloading(rules_dir, monkeypatch, caplog):
+    import watchfiles
+
+    store, _ = make_store(rules_dir, debounce_ms=50)
+    monkeypatch.setattr(loader, "WATCH_RETRY_S", 0.05)
+    real = watchfiles.awatch
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("inotify watch limit reached")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(watchfiles, "awatch", flaky)
+
+    async def scenario():
+        await asyncio.to_thread(store.start)
+        task = asyncio.create_task(store.watch())
+        assert await _until(lambda: len(calls) >= 2, 3.0)
+        await asyncio.sleep(0.3)
+        assert not task.done()
+        put(rules_dir, "late", rule_text("late"))
+        assert await _until(lambda: [r.id for r in store.current.rules] == ["late"], 3.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    assert "rules watcher failed" in caplog.text
+
+
+def test_set_enabled_sees_an_edit_inside_the_debounce_window(rules_dir):
+    put(rules_dir, "a", rule_text("a"))
+    store, _ = make_store(rules_dir)
+    store.reload()
+    put(rules_dir, "a", "id: [broken\n")  # edited, watcher has not reloaded yet
+    with pytest.raises(RuleNotFound):
+        store.set_enabled("a", False)
+
+
+def test_set_enabled_converts_yaml_errors_to_rule_errors(rules_dir, monkeypatch):
+    put(rules_dir, "a", rule_text("a"))
+    store, _ = make_store(rules_dir)
+    store.reload()
+    monkeypatch.setattr(store, "_reload_locked", lambda: False)  # skip the refresh: simulate the race
+    put(rules_dir, "a", "id: [broken\n")
+    with pytest.raises(RuleError):
+        store.set_enabled("a", False)
 
 
 # --- app wiring ------------------------------------------------------------------------------------

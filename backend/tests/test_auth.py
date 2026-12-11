@@ -244,3 +244,23 @@ def test_auth_does_not_import_the_api_layer():
         for a in (n.names if isinstance(n, ast.Import) else [n])
     ]
     assert not [n for n in names if n and n.startswith("app.api")]
+
+
+def test_pairing_code_name_check_runs_inside_the_transaction(conn, clock, monkeypatch):
+    seen: list[bool] = []
+    real = auth._name_taken
+
+    def spy(c, name):
+        seen.append(c.in_transaction)
+        return real(c, name)
+
+    monkeypatch.setattr(auth, "_name_taken", spy)
+    auth.create_pairing_code(conn, "phone", clock())
+    assert seen == [True]
+
+
+def test_revoke_device_can_report_an_unknown_device_inside_its_transaction(conn, clock):
+    with pytest.raises(auth.UnknownDevice):
+        auth.revoke_device(conn, 999, clock(), missing_ok=False)
+    assert auth.revoke_device(conn, 999, clock()) is False
+    assert not conn.in_transaction

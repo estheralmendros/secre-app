@@ -41,6 +41,13 @@ def _csv(value: str) -> tuple[str, ...]:
     return tuple(item for item in (p.strip().lower() for p in value.split(",")) if item)
 
 
+def _check_http(name: str, url: str) -> str:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"{name} must be an http:// or https:// URL with a host, got {url!r}")
+    return url
+
+
 def _check_https(url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
@@ -99,7 +106,9 @@ class Settings:
             rules_dir=Path(env.get("ASSISTANT_RULES_DIR") or "/var/lib/assistant/rules"),
             tailscale_logins=_csv(env.get("ASSISTANT_TAILSCALE_LOGINS", "")),
             public_url=_check_https(public_url) if public_url else None,
-            ntfy_url=env.get("ASSISTANT_NTFY_URL", "").strip() or "http://127.0.0.1:8002",
+            ntfy_url=_check_http(
+                "ASSISTANT_NTFY_URL", env.get("ASSISTANT_NTFY_URL", "").strip() or "http://127.0.0.1:8002"
+            ),
             ntfy_token=env.get("ASSISTANT_NTFY_TOKEN", "").strip(),
             ntfy_topic=env.get("ASSISTANT_NTFY_TOPIC", "").strip() or "asistente",
             webhook_hosts=_csv(env.get("ASSISTANT_WEBHOOK_HOSTS", "")),

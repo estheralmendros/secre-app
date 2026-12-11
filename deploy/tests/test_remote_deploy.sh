@@ -64,15 +64,15 @@ STOP="sudo -n systemctl stop assistant"
 START="sudo -n systemctl start assistant"
 SNAP="sudo -n assistant-cli snapshot --if-exists $WORK/data/pre-deploy.db"
 MIGRATE="sudo -n assistant-cli migrate"
-BE="rsync -rlt --chmod=D755,F644 --delete --exclude tests --exclude __pycache__ --exclude data --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude node_modules $WORK/staging/backend/ $WORK/app/backend/"
+BE="rsync -rlt --chmod=D755,F644 --delete --exclude /tests --exclude __pycache__ --exclude /data --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude node_modules $WORK/staging/backend/ $WORK/app/backend/"
 PIP="pip install -q -r $WORK/app/backend/requirements.txt -c $WORK/app/backend/constraints.txt"
-HEALTH="curl -fsS http://127.0.0.1:8001/api/health"
+HEALTH="curl -fsS --max-time 2 http://127.0.0.1:8001/api/health"
 
 t "happy path: exactly stop, install, pip, snapshot, migrate, start, curl"
 run "$WORK/staging"
 check '[ "$RC" = 0 ]' &&
 check 'order "$STOP" "$BE"' &&
-check 'called "rsync -rlt --chmod=D755,F644 --delete --exclude tests $WORK/staging/deploy/ $WORK/app/deploy/"' &&
+check 'called "rsync -rlt --chmod=D755,F644 --delete --exclude /tests $WORK/staging/deploy/ $WORK/app/deploy/"' &&
 check 'called "rsync -rlt --chmod=D755,F644 --delete $WORK/staging/rules.example/ $WORK/app/rules.example/"' &&
 check 'called "rsync -rlt --chmod=F644 $WORK/staging/version.txt $WORK/app/version.txt"' &&
 check 'order "rsync -rlt --chmod=F644 $WORK/staging/version.txt $WORK/app/version.txt" "$PIP"' &&

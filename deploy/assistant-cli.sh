@@ -33,8 +33,15 @@ build_cmd() {
     "${vars[@]}" /opt/assistant/venv/bin/python -m app.cli "$@")
 }
 
+# env_unreadable <env-file> <uid>: true when a non-root user cannot read an env file that exists.
+env_unreadable() { [ "$2" != 0 ] && [ -e "$1" ] && [ ! -r "$1" ]; }
+
 main() {
   umask 077
+  if env_unreadable "$ENV_FILE" "$(id -u)"; then
+    echo "No se puede leer $ENV_FILE: ejecuta con sudo (sudo assistant-cli ...)" >&2
+    exit 1
+  fi
   build_cmd "$ENV_FILE" "$@"
   exec "${CMD[@]}"
 }

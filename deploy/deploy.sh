@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy to the Pi over Tailscale SSH.   PI_HOST=raspberrypi bash deploy/deploy.sh
+# Deploy to the Pi over Tailscale SSH.   bash deploy/deploy.sh [pi-host]   (or PI_HOST=raspberrypi bash deploy/deploy.sh)
 # Windows (PowerShell, no WSL): deploy/deploy.ps1 does the same with tar + scp.
 #
 # 1. Lint + tests (backend), unless SKIP_CHECKS=1.
@@ -9,7 +9,7 @@
 #    health poll. It prints the recovery guidance if anything fails. Every step is idempotent.
 set -euo pipefail
 
-PI_HOST="${PI_HOST:-raspberrypi}"
+PI_HOST="${1:-${PI_HOST:-raspberrypi}}"
 STAGING=/opt/assistant/.deploy-staging   # kept between deploys, so rsync only sends what changed
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -41,10 +41,10 @@ fi
 echo "==> Uploading to $PI_HOST:$STAGING (the assistant keeps running)"
 ssh "$PI_HOST" mkdir -p "$STAGING"
 rsync -az --delete \
-  --exclude tests --exclude __pycache__ --exclude data --exclude .venv --exclude .pytest_cache \
+  --exclude /tests --exclude __pycache__ --exclude /data --exclude .venv --exclude .pytest_cache \
   --exclude .ruff_cache --exclude node_modules \
   backend/ "$PI_HOST:$STAGING/backend/"
-rsync -az --delete --exclude tests deploy/ "$PI_HOST:$STAGING/deploy/"
+rsync -az --delete --exclude /tests deploy/ "$PI_HOST:$STAGING/deploy/"
 rsync -az --delete rules.example/ "$PI_HOST:$STAGING/rules.example/"
 rsync -az version.txt "$PI_HOST:$STAGING/version.txt"
 UPLOADED=1

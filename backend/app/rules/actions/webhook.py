@@ -67,14 +67,23 @@ async def execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str,
         raise ActionError(f"invalid method {method!r}")
     kwargs: dict[str, Any] = {"json": params["json"]} if "json" in params else {}
     try:
-        resp = await ctx.http.request(method, url, follow_redirects=False, timeout=HTTP_TIMEOUT_S, **kwargs)
+        async with ctx.http.stream(
+            method, url, follow_redirects=False, timeout=HTTP_TIMEOUT_S, **kwargs
+        ) as resp:
+            if resp.is_redirect or 300 <= resp.status_code < 400:
+                raise ActionError("redirect not followed")
+            if not resp.is_success:
+                raise ActionError(f"HTTP {resp.status_code}")
+            buf = bytearray()
+            async for chunk in resp.aiter_bytes():
+                buf += chunk
+                if len(buf) >= BODY_LIMIT:
+                    break
+            status = resp.status_code
     except httpx.HTTPError as exc:
         raise ActionError(f"request failed: {type(exc).__name__}") from None
-    if resp.is_redirect or 300 <= resp.status_code < 400:
-        raise ActionError("redirect not followed")
-    if not resp.is_success:
-        raise ActionError(f"HTTP {resp.status_code}")
-    return {"status": resp.status_code, "body": resp.text[:BODY_LIMIT]}
+    body = bytes(buf[:BODY_LIMIT]).decode("utf-8", errors="replace")
+    return {"status": status, "body": body}
 
 
 def register(registry: Registry) -> None:

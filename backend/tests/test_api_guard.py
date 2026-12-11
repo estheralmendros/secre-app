@@ -3,7 +3,9 @@
 ``PROTECTED`` is the route list of the matrix: the guard answers before routing, so routes may be listed
 before they exist. Add every new token-protected route here."""
 
+import asyncio
 import dataclasses
+import sqlite3
 
 import pytest
 from fastapi import APIRouter, Depends, Request
@@ -11,8 +13,10 @@ from fastapi.testclient import TestClient
 
 from app import auth
 from app.api.deps import require_device
+from app.api.guard import write_access_log
 from app.main import create_app
-from tests.conftest import LOGIN, pair_device
+from tests.conftest import LOGIN, direct_headers, pair_device
+from tests.test_ws import log_rows
 
 PROTECTED = [
     ("GET", "/api/v1/devices"),
@@ -272,3 +276,66 @@ def test_last_seen_is_updated_at_most_once_per_minute(paired_client, conn, clock
 def test_guard_works_with_a_custom_rate_in_settings(settings, clock):
     app = create_app(dataclasses.replace(settings, rate_per_minute=6, rate_burst=7), clock=clock)
     assert (app.state.rate_limiter.rate, app.state.rate_limiter.burst) == (0.1, 7.0)
+
+
+def test_refused_request_is_logged_before_the_response_is_sent(app, settings):
+    """If the row were written after the response, a lifespan shutdown could close the pool first."""
+    seen: list[int] = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            c = sqlite3.connect(settings.db_path)
+            seen.append(c.execute("SELECT COUNT(*) FROM access_log").fetchone()[0])
+            c.close()
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "https",
+        "path": "/api/v1/devices",
+        "raw_path": b"/api/v1/devices",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"tailscale-user-login", b"intruder@example.com")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 443),
+    }
+    asyncio.run(app(scope, receive, send))
+    assert seen == [1]
+
+
+def test_access_log_row_and_last_seen_are_written_atomically(conn, clock, monkeypatch):
+    headers = direct_headers(conn, clock)
+    device_id = conn.execute("SELECT id FROM devices").fetchone()[0]
+
+    def boom(*a, **kw):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(auth, "touch_last_seen", boom)
+    with pytest.raises(RuntimeError):
+        write_access_log(
+            conn,
+            now=clock(),
+            device_id=device_id,
+            login=headers["Tailscale-User-Login"],
+            method="GET",
+            path="/x",
+            status=200,
+            duration_ms=1,
+            touch_device=True,
+        )
+    assert conn.execute("SELECT COUNT(*) FROM access_log").fetchone()[0] == 0
+
+
+def test_a_websocket_session_touches_last_seen_of_its_device(paired_client, conn, clock):
+    conn.execute("UPDATE devices SET last_seen=NULL")
+    with paired_client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "token": paired_client.token})
+        ws.receive_json()
+    assert log_rows(conn)
+    assert conn.execute("SELECT last_seen FROM devices").fetchone()[0] == "2026-12-09T07:00:00Z"

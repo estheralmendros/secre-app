@@ -44,10 +44,16 @@ def delete_device(
     conn: sqlite3.Connection = Depends(get_conn),
     now: dt.datetime = Depends(get_now),
 ) -> Response:
-    if auth.get_device(conn, device_id) is None:
-        raise not_found("Dispositivo")
-    # False means already revoked: idempotent, still 204.
-    auth.revoke_device(
-        conn, device_id, now, limiter=request.app.state.rate_limiter, hub=request.app.state.ws_hub
-    )
+    # An already revoked device is fine (idempotent 204); only an unknown id is a 404.
+    try:
+        auth.revoke_device(
+            conn,
+            device_id,
+            now,
+            limiter=request.app.state.rate_limiter,
+            hub=request.app.state.ws_hub,
+            missing_ok=False,
+        )
+    except auth.UnknownDevice:
+        raise not_found("Dispositivo") from None
     return Response(status_code=204)

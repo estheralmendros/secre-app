@@ -6,6 +6,7 @@ import datetime as dt
 
 from fastapi import APIRouter, Depends, Request
 
+from app import auth
 from app.api.deps import get_now, require_device
 from app.api.errors import ApiError
 from app.api.schemas import EventRequest
@@ -20,7 +21,7 @@ BUS_FULL_MESSAGE = "El asistente está ocupado; inténtalo de nuevo."
 def post_event(
     body: EventRequest,
     request: Request,
-    device=Depends(require_device),
+    device: auth.Device = Depends(require_device),
     now: dt.datetime = Depends(get_now),
 ):
     event = Event(

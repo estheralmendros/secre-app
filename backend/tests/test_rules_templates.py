@@ -58,6 +58,31 @@ def test_syntax_error_rejected_at_compile_time():
         compile_params({"a": ["{{ oops"]})
 
 
-def test_rendered_strings_are_capped():
-    out = render("{{ 'x' * 10000 }}")
+def test_rendered_output_is_capped_across_pieces():
+    out = render("{{ 'x' * 3000 }}{{ 'y' * 3000 }}")
     assert len(out) == MAX_RENDERED_CHARS
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "{{ 'x' * 10000 }}",
+        "{{ 'x' * 1000000000 }}",
+        "{{ 10000 * 'x' }}",
+        "{{ [1, 2] * 1000000000 }}",
+        "{{ (1, 2) * 1000000000 }}",
+        "{{ 10 ** 100000 }}",
+        "{{ 2 ** 5000 }}",
+        "{% set s = 'x' * 4000 %}{{ s * 4000 }}",
+    ],
+)
+def test_oversized_multiplication_and_exponent_are_template_errors(expr):
+    with pytest.raises(TemplateError, match="template error"):
+        render(expr)
+
+
+def test_small_multiplication_and_exponent_still_work():
+    assert (
+        render("{{ 'ab' * 3 }}|{{ 2 * 3 }}|{{ 2 ** 10 }}|{{ 1.5 * 2 }}|{{ [1] * 2 }}")
+        == "ababab|6|1024|3.0|[1, 1]"
+    )

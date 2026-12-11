@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app import auth
+from app import auth, db
 from app.api.deps import UNAUTHORIZED_MESSAGE, db_slot
 from app.api.errors import envelope
 from app.timeutil import iso_utc
@@ -58,13 +58,14 @@ def write_access_log(
     touch_device: bool = False,
 ) -> None:
     """One access_log row (path without query string); optionally also ``devices.last_seen``."""
-    conn.execute(
-        "INSERT INTO access_log (ts, device_id, login, method, path, status, close_code, duration_ms) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (iso_utc(now), device_id, login, method, path, status, close_code, duration_ms),
-    )
-    if touch_device and device_id is not None:
-        auth.touch_last_seen(conn, device_id, now)
+    with db.transaction(conn):  # one commit for both writes
+        conn.execute(
+            "INSERT INTO access_log (ts, device_id, login, method, path, status, close_code, duration_ms) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (iso_utc(now), device_id, login, method, path, status, close_code, duration_ms),
+        )
+        if touch_device and device_id is not None:
+            auth.touch_last_seen(conn, device_id, now)
 
 
 def _bearer(headers: Headers) -> str | None:
@@ -114,12 +115,13 @@ class ApiGuardMiddleware:
         async def refuse(code: int, error: str, message: str, extra: dict[str, str] | None = None) -> None:
             nonlocal status
             status = code
+            # Log first: once the response is sent the client (or a test) may end the app and close the pool.
+            await record()
             if is_ws:
                 await send({"type": "websocket.close", "code": 1008})
             else:
                 response = JSONResponse(envelope(error, message), status_code=code, headers=extra)
                 await response(scope, receive, send)
-            await record()
 
         if login is None or login not in app.state.settings.tailscale_logins:
             await refuse(403, "FORBIDDEN_IDENTITY", FORBIDDEN_MESSAGE)

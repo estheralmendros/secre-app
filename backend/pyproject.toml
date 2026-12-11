@@ -1,6 +1,6 @@
 [project]
 name = "assistant"
-version = "0.1.0"
+dynamic = ["version"]   # single source: ../version.txt
 description = "Asistente personal: core platform service for the Raspberry Pi"
 requires-python = ">=3.11"
 

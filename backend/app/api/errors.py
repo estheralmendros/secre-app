@@ -65,11 +65,12 @@ def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException):
         codes = {
+            400: ("BAD_REQUEST", "Petición no válida"),
             404: ("NOT_FOUND", "No encontrado"),
             405: ("METHOD_NOT_ALLOWED", "Método no permitido"),
             413: ("BODY_TOO_LARGE", "La petición supera el tamaño máximo permitido"),
         }
-        code, msg = codes.get(exc.status_code, ("HTTP_ERROR", str(exc.detail)))
+        code, msg = codes.get(exc.status_code, ("HTTP_ERROR", "Error en la petición"))
         # keep the exception's headers (e.g. Allow on a 405)
         return JSONResponse(envelope(code, msg), status_code=exc.status_code, headers=exc.headers)
 
