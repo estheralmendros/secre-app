@@ -103,3 +103,33 @@ def test_bus_full_is_503(paired_client, app, monkeypatch):
     err = r.json()["error"]
     assert err["code"] == "BUS_FULL"
     assert err["message"] == "El asistente está ocupado; inténtalo de nuevo."
+
+
+# --- reserved event types (specs/email-triage/prd.md "Forged email events are refused") ---------------
+
+
+@pytest.mark.parametrize("type_", ["email.received", "email.anything", "email.x.y"])
+def test_email_events_cannot_be_forged(paired_client, monkeypatch, type_):
+    published = []
+    monkeypatch.setattr(paired_client.app.state.bus, "publish_threadsafe", published.append)
+    r = paired_client.post("/api/v1/events", json={"type": type_, "data": {"level": "vip"}})
+    assert r.status_code == 422
+    assert r.json() == {
+        "error": {
+            "code": "EVENT_TYPE_RESERVED",
+            "message": "Los eventos «email.*» solo los genera el asistente.",
+            "details": {"fields": {"type": "reservado"}},
+        }
+    }
+    assert published == []
+
+
+@pytest.mark.parametrize("type_", ["emails.foo", "context.email", "emailx.y"])
+def test_similar_event_types_are_still_accepted(paired_client, type_):
+    assert paired_client.post("/api/v1/events", json={"type": type_}).status_code == 202
+
+
+def test_reserved_prefixes_constant():
+    from app.api.events import RESERVED_EVENT_PREFIXES
+
+    assert RESERVED_EVENT_PREFIXES == ("email.",)

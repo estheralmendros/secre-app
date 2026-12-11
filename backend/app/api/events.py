@@ -14,6 +14,9 @@ from app.bus import BusFull, Event
 
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
+# Event types only the assistant itself may publish (the email connector); devices cannot forge them.
+RESERVED_EVENT_PREFIXES = ("email.",)
+
 BUS_FULL_MESSAGE = "El asistente está ocupado; inténtalo de nuevo."
 
 
@@ -24,6 +27,13 @@ def post_event(
     device: auth.Device = Depends(require_device),
     now: dt.datetime = Depends(get_now),
 ):
+    if body.type.startswith(RESERVED_EVENT_PREFIXES):
+        raise ApiError(
+            422,
+            "EVENT_TYPE_RESERVED",
+            "Los eventos «email.*» solo los genera el asistente.",
+            {"fields": {"type": "reservado"}},
+        )
     event = Event(
         type=body.type,
         ts=(body.ts or now).astimezone(dt.UTC),

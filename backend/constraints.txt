@@ -2,6 +2,7 @@
 # Python 3.13 (Windows) and installable on Python 3.11 (Pi OS Bookworm). Used as
 #   pip install -r requirements.txt -c constraints.txt
 # Dev-only tools (requirements-dev.txt) are not listed here.
+aioimaplib==2.0.3
 annotated-types==0.8.0
 anyio==4.16.0
 apscheduler==3.10.4

@@ -406,3 +406,41 @@ def test_event_with_no_matching_enabled_rule_skips_context_and_db(settings, cloc
     handle(app, ev())
     handle(app, ev("other.thing"))
     assert conn.execute("SELECT COUNT(*) FROM rule_events").fetchone()[0] == 0
+
+
+# --- ActionContext services (specs/email-triage/prd.md "Core-platform changes" 1) ---------------------
+
+
+def test_action_context_keeps_working_with_the_original_seven_fields():
+    from app.rules.registry import ActionContext
+
+    ctx = ActionContext(None, None, None, None, None, None, None)
+    assert (ctx.pool, ctx.db_slot) == (None, None)
+    assert ctx.services == {}
+
+
+def test_runner_passes_pool_db_slot_and_services_to_actions(settings, clock, conn):
+    seen = {}
+
+    async def execute(params, actx):
+        seen["pool"], seen["services"] = actx.pool, actx.services
+        async with actx.db_slot():
+            with actx.pool.connection() as c:
+                seen["row"] = c.execute("SELECT 41 + 1").fetchone()[0]
+        return {}
+
+    reg = registry_with_actions()
+    reg.register_action("test.db", lambda p: None, execute)
+    app = build_app(settings, clock, {"dbrule": rule_text("dbrule", then="- test.db: {}")}, reg)
+    assert app.state.rules.current.errors == ()
+    app.state.services["thing"] = object()
+    handle(app, ev("email.received"))
+    assert [r["status"] for r in runs(conn)] == ["ok"]
+    assert seen["pool"] is app.state.pool
+    assert seen["services"] is app.state.services
+    assert seen["services"]["thing"] is app.state.services["thing"]
+    assert seen["row"] == 42
+
+
+def test_app_state_services_starts_empty(app):
+    assert app.state.services == {}

@@ -25,6 +25,7 @@ from app.api.errors import install_handlers
 from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
 from app.config import Settings
+from app.mail.accounts import load_accounts
 from app.notifier import Notifier, NtfyClient, WsHub
 from app.rules.loader import RuleSet, RuleStore
 from app.rules.registry import JobContext, Registry, default_registry
@@ -53,6 +54,8 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level)
+    # Before the db and the pool: a bad accounts file refuses to start, like a bad env var.
+    email_accounts = load_accounts(settings.email_accounts_path, explicit=settings.email_accounts_explicit)
     try:
         # Checked before connect(), which would switch a restored copy to WAL.
         db.check_schema_file(settings.db_path)
@@ -114,6 +117,8 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.email_accounts = email_accounts
+    app.state.services = {}  # feature services for rule actions (ActionContext.services), e.g. "email"
     app.state.pool = db.ConnectionPool(settings.db_path, size=settings.db_pool_size)
     # Replaced at startup; set here too for apps used without their lifespan.
     app.state.db_limiter = anyio.CapacityLimiter(app.state.pool.size)

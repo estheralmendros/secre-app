@@ -1,8 +1,8 @@
 """Settings from environment variables (prd core-platform, "Configuration").
 
-Relative paths (ASSISTANT_DB_PATH, ASSISTANT_RULES_DIR, ASSISTANT_BACKUP_DIR) are anchored to ``backend/``
-(BACKEND_DIR), never to the working directory. Bad values raise ``ValueError`` naming the variable: the
-service refuses to start.
+Relative paths (ASSISTANT_DB_PATH, ASSISTANT_RULES_DIR, ASSISTANT_BACKUP_DIR, ASSISTANT_EMAIL_ACCOUNTS)
+are anchored to ``backend/`` (BACKEND_DIR), never to the working directory. Bad values raise
+``ValueError`` naming the variable: the service refuses to start.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_DIR = BACKEND_DIR.parent
 
+DEFAULT_EMAIL_ACCOUNTS = "/etc/assistant/email-accounts.yml"
 MAX_DB_POOL_SIZE = 64
 MAX_RETENTION_DAYS = 3650
 MAX_RATE_PER_MINUTE = 6000
@@ -73,6 +74,8 @@ class Settings:
     db_pool_size: int = 8  # also the size of the async db_slot limiter
     log_level: str = "INFO"
     tmp_dir: Path | None = None  # None -> <parent of db_path>/tmp
+    email_accounts_path: Path | None = None  # None: email disabled (the default of tests)
+    email_accounts_explicit: bool = False  # True when ASSISTANT_EMAIL_ACCOUNTS was set: unreadable = error
 
     def __post_init__(self) -> None:
         logins = tuple(login.strip().lower() for login in self.tailscale_logins if login.strip())
@@ -92,6 +95,8 @@ class Settings:
         object.__setattr__(self, "rules_dir", _anchored(Path(self.rules_dir)))
         if self.backup_dir is not None:
             object.__setattr__(self, "backup_dir", _anchored(Path(self.backup_dir)))
+        if self.email_accounts_path is not None:
+            object.__setattr__(self, "email_accounts_path", _anchored(Path(self.email_accounts_path)))
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -101,6 +106,7 @@ class Settings:
         if not isinstance(logging.getLevelName(level), int):
             raise ValueError(f"ASSISTANT_LOG_LEVEL must be a logging level name, got {level!r}")
         backup_dir = env.get("ASSISTANT_BACKUP_DIR", "").strip()
+        email_accounts = env.get("ASSISTANT_EMAIL_ACCOUNTS", "").strip()
         return cls(
             db_path=Path(env.get("ASSISTANT_DB_PATH") or "/var/lib/assistant/assistant.db"),
             rules_dir=Path(env.get("ASSISTANT_RULES_DIR") or "/var/lib/assistant/rules"),
@@ -119,4 +125,6 @@ class Settings:
             rate_burst=_int(env, "ASSISTANT_RATE_BURST", 30, 1, MAX_RATE_BURST),
             db_pool_size=_int(env, "ASSISTANT_DB_POOL_SIZE", 8, 1, MAX_DB_POOL_SIZE),
             log_level=level,
+            email_accounts_path=Path(email_accounts or DEFAULT_EMAIL_ACCOUNTS),
+            email_accounts_explicit=bool(email_accounts),
         )

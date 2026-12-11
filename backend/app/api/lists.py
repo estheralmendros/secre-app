@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 
+import regex
 from fastapi import APIRouter, Depends
 
 from app import db
 from app.api.deps import get_conn
+from app.api.errors import ApiError
 from app.api.schemas import ListName, ListValues
+from app.mail.classifier import compile_pattern
+from app.rules import conditions
 
 router = APIRouter(prefix="/api/v1/lists", tags=["lists"])
 
@@ -29,8 +33,26 @@ def get_list(name: ListName, conn: sqlite3.Connection = Depends(get_conn)):
     return _values(conn, name)
 
 
+def _check_patterns(values: list[str]) -> None:
+    """Every ``patterns`` value must compile with the classifier's flags (positions are request indexes)."""
+    for index, value in enumerate(values):
+        try:
+            if len(value) > conditions.REGEX_MAX_LEN:
+                raise ValueError(value)
+            compile_pattern(value)
+        except (regex.error, ValueError, OverflowError):
+            raise ApiError(
+                422,
+                "VALIDATION_ERROR",
+                f"Patrón no válido en la posición {index}: «{value}»",
+                {"fields": {f"values.{index}": "expresión regular no válida"}},
+            ) from None
+
+
 @router.put("/{name}")
 def put_list(name: ListName, body: ListValues, conn: sqlite3.Connection = Depends(get_conn)):
+    if name == "patterns":
+        _check_patterns(body.values)
     unique = sorted(set(body.values))
     with db.transaction(conn):
         conn.execute("DELETE FROM lists WHERE name=?", (name,))

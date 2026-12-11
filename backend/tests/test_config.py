@@ -169,3 +169,32 @@ def test_ntfy_url_must_be_an_http_url_with_a_host(tmp_path, url):
     }
     with pytest.raises(ValueError, match="ASSISTANT_NTFY_URL"):
         Settings.from_env(env)
+
+
+# --- email accounts file (specs/email-triage/prd.md "Configuration") ---------------------------------
+
+
+def test_email_accounts_default_path_is_not_explicit():
+    from app.config import _anchored
+
+    for e in (env(), env(ASSISTANT_EMAIL_ACCOUNTS=""), env(ASSISTANT_EMAIL_ACCOUNTS="   ")):
+        s = Settings.from_env(e)
+        assert s.email_accounts_path == _anchored(Path("/etc/assistant/email-accounts.yml"))
+        assert s.email_accounts_explicit is False
+    if os.name == "posix":
+        assert Settings.from_env(env()).email_accounts_path == Path("/etc/assistant/email-accounts.yml")
+
+
+def test_email_accounts_set_is_explicit_and_relative_is_anchored(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = Settings.from_env(env(ASSISTANT_EMAIL_ACCOUNTS="data/mail.yml"))
+    assert s.email_accounts_path == BACKEND_DIR / "data" / "mail.yml"
+    assert s.email_accounts_explicit is True
+    s = Settings.from_env(env(ASSISTANT_EMAIL_ACCOUNTS=p("/x/mail.yml")))
+    assert s.email_accounts_path == Path(p("/x/mail.yml"))
+
+
+def test_email_accounts_dataclass_default_means_disabled(tmp_path):
+    s = Settings(db_path=tmp_path / "a.db", rules_dir=tmp_path / "r", tailscale_logins=("a@x.com",))
+    assert s.email_accounts_path is None
+    assert s.email_accounts_explicit is False

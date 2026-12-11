@@ -224,6 +224,9 @@ class RuleRunner:
             notifier=state.notifier,
             http=state.ntfy_http,
             rule_writer=state.rules,
+            pool=state.pool,
+            db_slot=lambda: db_slot(self._app),
+            services=state.services,
         )
         try:
             async with asyncio.timeout(spec.timeout_s) as deadline:

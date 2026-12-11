@@ -79,3 +79,49 @@ def test_put_is_atomic(paired_client, conn, monkeypatch):
     with pytest.raises(Exception):  # noqa: B017, PT011  (the unhandled error surfaces through TestClient)
         put(paired_client, "vip", ["ok", "bad"])
     assert paired_client.get("/api/v1/lists/vip").json()["values"] == ["keep"]
+
+
+# --- patterns list: every value must be a valid regex (specs/email-triage/prd.md) -------------------
+
+
+def test_invalid_pattern_is_rejected_and_nothing_is_written(paired_client):
+    put(paired_client, "patterns", ["old"])
+    r = put(paired_client, "patterns", ["ok", "(unclosed"])
+    assert r.status_code == 422
+    assert r.json() == {
+        "error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Patrón no válido en la posición 1: «(unclosed»",
+            "details": {"fields": {"values.1": "expresión regular no válida"}},
+        }
+    }
+    assert paired_client.get("/api/v1/lists/patterns").json()["values"] == ["old"]
+
+
+def test_first_pattern_position_is_zero(paired_client):
+    r = put(paired_client, "patterns", ["(unclosed"])
+    assert r.status_code == 422
+    assert list(r.json()["error"]["details"]["fields"]) == ["values.0"]
+
+
+def test_valid_patterns_are_stored_as_given_not_casefolded(paired_client):
+    values = [r"^\S+@promo\.", "Oferta|DESCUENTO"]
+    r = put(paired_client, "patterns", values)
+    assert r.status_code == 200
+    assert r.json()["values"] == sorted(values)
+    assert paired_client.get("/api/v1/lists/patterns").json()["values"] == sorted(values)
+
+
+def test_other_lists_accept_anything(paired_client):
+    assert put(paired_client, "vip", ["(x"]).status_code == 200
+    assert put(paired_client, "muted", ["(x"]).status_code == 200
+
+
+def test_pattern_longer_than_the_regex_limit_is_rejected(paired_client, monkeypatch):
+    from app.rules import conditions
+
+    monkeypatch.setattr(conditions, "REGEX_MAX_LEN", 5)
+    r = put(paired_client, "patterns", ["abcdef"])
+    assert r.status_code == 422
+    assert r.json()["error"]["details"]["fields"] == {"values.0": "expresión regular no válida"}
+    assert put(paired_client, "patterns", ["abcde"]).status_code == 200

@@ -13,6 +13,8 @@ TABLES = {
     "access_log",
     "schedule_state",
     "schema_migrations",
+    "emails",
+    "email_sync_state",
 }
 
 
@@ -58,10 +60,10 @@ def test_no_table_named_events(conn):
 
 def test_migrate_twice_applies_nothing_the_second_time(tmp_path):
     c = db.connect(tmp_path / "x.db")
-    assert db.migrate(c) == [1]
+    assert db.migrate(c) == [1, 2]
     assert db.migrate(c) == []
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1]
-    assert db.schema_version(c) == 1
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1, 2]
+    assert db.schema_version(c) == 2
     c.close()
 
 
