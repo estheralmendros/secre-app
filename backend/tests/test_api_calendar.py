@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,6 +32,27 @@ def cal(settings, tmp_path):
         c.headers["Authorization"] = f"Bearer {token}"
         yield c, conn
     conn.close()
+
+
+@pytest.fixture
+def cal_midnight(settings, tmp_path):
+    clock = FakeClock(NOW)
+    path = write_config(tmp_path / "calendar.yml", working_hours={"mon": "09:00-24:00"}, min_free_minutes=30)
+    s = dataclasses.replace(settings, calendar_config_path=path, calendar_config_explicit=True)
+    app = create_app(s, clock=clock)
+    conn = db.connect(s.db_path)
+    with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}) as c:
+        _, token = pair_device(c, conn, clock)
+        c.headers["Authorization"] = f"Bearer {token}"
+        yield c
+    conn.close()
+
+
+def test_slot_ending_at_midnight_shows_24_00(cal_midnight):
+    for path in ("today", "free-slots"):
+        body = cal_midnight.get(f"/api/v1/calendar/{path}").json()
+        assert body["working_hours"] == ["09:00-24:00"]
+        assert body["free_slots"][-1]["end_local"] == "24:00"
 
 
 def seed(conn, *args, **kw):
@@ -195,6 +217,19 @@ def test_disabled(paired_client):
         "consecutive_failures": 0,
         "calendars": [],
     }
+
+
+def test_disabled_answers_before_taking_a_pooled_connection(paired_client, app, monkeypatch):
+    real = app.state.pool.connection
+
+    def spy(*a, **k):
+        if sys._getframe(1).f_code.co_name == "get_conn":  # the guard's own lookup is fine
+            raise AssertionError("no pooled connection expected")
+        return real(*a, **k)
+
+    monkeypatch.setattr(app.state.pool, "connection", spy)
+    for path in ("today", "free-slots"):
+        assert paired_client.get(f"/api/v1/calendar/{path}").status_code == 409
 
 
 def test_status_without_service(paired_client, app):

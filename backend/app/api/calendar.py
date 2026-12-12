@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.agenda import store
-from app.agenda.config import CalendarConfig, MinuteRange
-from app.agenda.slots import FreeSlot, day_slots
+from app.agenda.config import CalendarConfig, format_ranges
+from app.agenda.slots import FreeSlot, day_slots, local_hhmm
 from app.api.deps import get_conn, get_now
 from app.api.errors import ApiError, validation
 from app.timeutil import MADRID, iso_utc
@@ -32,29 +32,21 @@ def _config(request: Request) -> CalendarConfig:
     return config
 
 
-def _hhmm(minute: int) -> str:
-    return f"{minute // 60:02d}:{minute % 60:02d}"
-
-
-def _hours(ranges: tuple[MinuteRange, ...]) -> list[str]:
-    return [f"{_hhmm(a)}-{_hhmm(b)}" for a, b in ranges]
-
-
 def _local(t: dt.datetime) -> str:
     return t.astimezone(MADRID).strftime("%H:%M")
 
 
-def _slot(s: FreeSlot) -> dict:
+def _slot(s: FreeSlot, day: dt.date) -> dict[str, Any]:
     return {
         "start": iso_utc(s.start),
         "end": iso_utc(s.end),
-        "start_local": _local(s.start),
-        "end_local": _local(s.end),
+        "start_local": local_hhmm(s.start, day),
+        "end_local": local_hhmm(s.end, day),
         "minutes": s.minutes,
     }
 
 
-def _sync(request: Request) -> dict:
+def _sync(request: Request) -> dict[str, Any]:
     service = request.app.state.services.get("calendar")
     if service is None:
         return {"last_success_at": None, "last_error": None}
@@ -65,17 +57,21 @@ def _sync(request: Request) -> dict:
     }
 
 
-def _slots(conn: sqlite3.Connection, config: CalendarConfig, day: dt.date, now: dt.datetime, min_minutes):
+def _slots(
+    conn: sqlite3.Connection, config: CalendarConfig, day: dt.date, now: dt.datetime, min_minutes: int | None
+) -> tuple[store.DayView, list[dict[str, Any]]]:
     view = store.day_view(conn, config.calendar_ids, day)
     slots = day_slots(view, config, day, now if day == now.astimezone(MADRID).date() else None, min_minutes)
-    return view, [_slot(s) for s in slots or []]
+    return view, [_slot(s, day) for s in slots or []]
 
 
 @router.get("/today")
 def today(
-    request: Request, conn: sqlite3.Connection = Depends(get_conn), now: dt.datetime = Depends(get_now)
-):
-    config = _config(request)
+    request: Request,
+    config: CalendarConfig = Depends(_config),
+    conn: sqlite3.Connection = Depends(get_conn),
+    now: dt.datetime = Depends(get_now),
+) -> dict[str, Any]:
     day = now.astimezone(MADRID).date()
     view, slots = _slots(conn, config, day, now, None)
     return {
@@ -108,7 +104,7 @@ def today(
             }
             for i in view.all_day
         ],
-        "working_hours": _hours(config.hours_for(day)),
+        "working_hours": format_ranges(config.hours_for(day)),
         "min_free_minutes": config.min_free_minutes,
         "free_slots": slots,
         "sync": _sync(request),
@@ -118,12 +114,12 @@ def today(
 @router.get("/free-slots")
 def free_slots(
     request: Request,
+    config: CalendarConfig = Depends(_config),
     date: dt.date | None = None,
     min_minutes: Annotated[int | None, Query(ge=5, le=480)] = None,
     conn: sqlite3.Connection = Depends(get_conn),
     now: dt.datetime = Depends(get_now),
-):
-    config = _config(request)
+) -> dict[str, Any]:
     first = now.astimezone(MADRID).date()
     last = first + dt.timedelta(days=MAX_DAYS_AHEAD)
     day = date or first
@@ -134,14 +130,14 @@ def free_slots(
     return {
         "date": day.isoformat(),
         "min_minutes": minimum,
-        "working_hours": _hours(config.hours_for(day)),
+        "working_hours": format_ranges(config.hours_for(day)),
         "free_slots": slots,
         "sync": _sync(request),
     }
 
 
 @router.get("/status")
-def calendar_status(request: Request):
+def calendar_status(request: Request) -> dict[str, Any]:
     service = request.app.state.services.get("calendar")
     if service is None or not service.enabled:
         return {

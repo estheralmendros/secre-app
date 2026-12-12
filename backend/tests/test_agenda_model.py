@@ -75,6 +75,9 @@ def _decl(who_self, status):
         google_item(start={}, end={}),
         google_item(start={"dateTime": "garbage"}),
         google_item(start={"date": "nope"}, end={"date": "2026-12-01"}),
+        None,
+        "text",
+        [1],
         google_item(start={"dateTime": "2026-12-10T10:00:00"}),  # no offset
     ],
 )

@@ -125,24 +125,20 @@ set_env_if_empty ASSISTANT_PUBLIC_URL "https://$TS_DNS:8443"
 set_env_if_empty ASSISTANT_TAILSCALE_LOGINS "$LOGINS"
 echo "ASSISTANT_PUBLIC_URL=$(env_value ASSISTANT_PUBLIC_URL)"
 echo "ASSISTANT_TAILSCALE_LOGINS=$(env_value ASSISTANT_TAILSCALE_LOGINS)"
-# Email accounts (secrets): created empty from the example only when absent; content is never read or printed.
-ACCOUNTS_FILE="$R/etc/assistant/email-accounts.yml"
-if [ ! -f "$ACCOUNTS_FILE" ]; then
-  install -o root -g assistant -m 640 "$HERE/email-accounts.yml.example" "$ACCOUNTS_FILE"
-  act "email-accounts.yml created from the example"
-else
-  chown root:assistant "$ACCOUNTS_FILE"
-  chmod 640 "$ACCOUNTS_FILE"
-fi
-# Calendar file (secrets): same handling; content is never read or printed.
-CALENDAR_FILE="$R/etc/assistant/calendar.yml"
-if [ ! -f "$CALENDAR_FILE" ]; then
-  install -o root -g assistant -m 640 "$HERE/calendar.yml.example" "$CALENDAR_FILE"
-  act "calendar.yml created from the example"
-else
-  chown root:assistant "$CALENDAR_FILE"
-  chmod 640 "$CALENDAR_FILE"
-fi
+# Secret files (email accounts, calendar): created from the example only when absent, otherwise only
+# chown/chmod; the content is never read or printed.
+ensure_secret_file() {
+  local dest="$1" example="$2" label="$3"
+  if [ ! -f "$dest" ]; then
+    install -o root -g assistant -m 640 "$HERE/$example" "$dest"
+    act "$label created from the example"
+  else
+    chown root:assistant "$dest"
+    chmod 640 "$dest"
+  fi
+}
+ensure_secret_file "$R/etc/assistant/email-accounts.yml" email-accounts.yml.example email-accounts.yml
+ensure_secret_file "$R/etc/assistant/calendar.yml" calendar.yml.example calendar.yml
 end_step
 
 step "5/9 ntfy (official apt repository, listening on 127.0.0.1:8002 only)"

@@ -150,6 +150,43 @@ def test_other_paths_get_404_and_are_ignored(secret_file):
     assert browser.favicon == 404 and browser.status == 200
 
 
+def test_idle_connection_does_not_stall_the_flow(secret_file, monkeypatch):
+    monkeypatch.setattr(oauth._Handler, "timeout", 0.3)
+    idle = []
+
+    class Idle(Browser):
+        def __call__(self, url):
+            host, port = urlparse(parse_qs(urlparse(url).query)["redirect_uri"][0]).netloc.split(":")
+            sock = socket.create_connection((host, int(port)))  # connects, sends nothing
+            idle.append(sock)
+            return super().__call__(url)
+
+    browser = Idle()
+    with respx.mock() as router:
+        router.post(TOKEN_URL).respond(200, json={"refresh_token": "rt"})
+        try:
+            run(secret_file, browser, timeout_s=5)
+        finally:
+            for s in idle:
+                s.close()
+    browser.join()
+    assert browser.status == 200
+
+
+def test_handler_has_a_socket_timeout():
+    assert oauth._Handler.timeout and oauth._Handler.timeout <= 10
+
+
+def test_server_creation_failure_is_an_oauth_error(secret_file, monkeypatch):
+    def boom(*a, **kw):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setattr(oauth, "_Server", boom)
+    with pytest.raises(OAuthError) as exc:
+        run(secret_file, lambda url: False)
+    assert str(exc.value).startswith("No se pudo abrir el puerto local para la autorización (")
+
+
 def test_timeout(secret_file):
     seen = {}
 

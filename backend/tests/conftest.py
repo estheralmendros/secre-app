@@ -87,3 +87,14 @@ def paired_client(client, conn, clock):
     client.headers["Authorization"] = f"Bearer {token}"
     client.device, client.token = device, token
     return client
+
+
+@pytest.fixture(autouse=True)
+def _close_agenda_runtime_apps():
+    """Close the pools and httpx clients of apps built by ``tests.agenda_runtime.make_app``."""
+    yield
+    import sys
+
+    runtime = sys.modules.get("tests.agenda_runtime")
+    if runtime is not None:
+        runtime.close_open_apps()

@@ -145,6 +145,7 @@ class _Server(http.server.HTTPServer):
 
 class _Handler(http.server.BaseHTTPRequestHandler):
     server: _Server
+    timeout = 5  # an idle connection (browser preconnect, port probe) must not block the wait loop
 
     def do_GET(self) -> None:  # noqa: N802 (stdlib name)
         url = urlparse(self.path)
@@ -191,7 +192,10 @@ def run_auth(
     secret = load_client_secret(client_secret_path)
     verifier, challenge = make_pkce()
     state = secrets.token_urlsafe(16)
-    server = _Server(("127.0.0.1", 0), _Handler)
+    try:
+        server = _Server(("127.0.0.1", 0), _Handler)
+    except OSError as exc:
+        raise OAuthError(f"No se pudo abrir el puerto local para la autorización ({exc}).") from None
     try:
         redirect_uri = f"http://127.0.0.1:{server.server_address[1]}/"
         url = build_auth_url(secret.client_id, redirect_uri, challenge, state)

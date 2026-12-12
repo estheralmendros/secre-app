@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import dataclasses
 import datetime as dt
@@ -52,8 +53,21 @@ def insert_event(
     )
 
 
+_OPEN: list[tuple] = []  # (app, http client) of every make_app call, closed by ``close_open_apps``
+
+
+def close_open_apps() -> None:
+    """Close the pool and the httpx client of every app built by ``make_app`` (conftest autouse fixture)."""
+    while _OPEN:
+        app, http = _OPEN.pop()
+        asyncio.run(http.aclose())
+        app.state.pool.close()
+
+
 def make_app(settings, clock, tmp_path, files, *, calendar=True, **cfg):
-    """App (no lifespan) with rule files loaded and a CalendarService in ``app.state.services``."""
+    """App (no lifespan) with rule files loaded and a CalendarService in ``app.state.services``.
+
+    Closed by the autouse fixture in conftest.py (``close_open_apps``) after each test."""
     if calendar:
         path = write_config(tmp_path / "calendar.yml", **cfg)
         settings = dataclasses.replace(settings, calendar_config_path=path, calendar_config_explicit=True)
@@ -64,6 +78,8 @@ def make_app(settings, clock, tmp_path, files, *, calendar=True, **cfg):
         async with db_slot(app):
             yield
 
+    http = httpx.AsyncClient()
+    _OPEN.append((app, http))
     service = CalendarService(
         app.state.calendar_config,
         pool=app.state.pool,
@@ -71,11 +87,9 @@ def make_app(settings, clock, tmp_path, files, *, calendar=True, **cfg):
         bus=FakeBus(),
         notifier=app.state.notifier,
         clock=clock,
-        http=httpx.AsyncClient(),
+        http=http,
     )
     app.state.services["calendar"] = service
-    import asyncio
-
     asyncio.run(service.on_ruleset(app.state.rules.current))
     return app, service
 

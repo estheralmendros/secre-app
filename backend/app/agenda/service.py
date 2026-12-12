@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime as dt
 import logging
 from collections.abc import Callable
@@ -60,7 +61,7 @@ class CalendarService:
         self,
         config: CalendarConfig | None,
         *,
-        pool,
+        pool: db.ConnectionPool,
         db_slot: Callable[[], AsyncContextManager[None]],
         bus: EventBus | None,
         notifier: Notifier | None,
@@ -98,9 +99,9 @@ class CalendarService:
             if entry.calendar_id in states:
                 ts, count = states[entry.calendar_id]
                 entry.last_success_at, entry.event_count = parse_iso(ts), count
-        times = [e.last_success_at for e in self._status.calendars]
-        if times and all(t is not None for t in times):
-            self._status.last_success_at = min(times)  # type: ignore[type-var]
+        times = [e.last_success_at for e in self._status.calendars if e.last_success_at is not None]
+        if times and len(times) == len(self._status.calendars):
+            self._status.last_success_at = min(times)
         self._first_sync = asyncio.create_task(self.sync())
 
     def _load_states(self) -> dict[str, tuple[str, int]]:
@@ -114,8 +115,22 @@ class CalendarService:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 
+    @property
+    def pool(self) -> db.ConnectionPool:
+        return self._pool
+
+    @property
+    def db_slot(self) -> Callable[[], AsyncContextManager[None]]:
+        return self._db_slot
+
+    @property
+    def bus(self) -> EventBus | None:
+        return self._bus
+
     def status(self) -> CalendarStatus:
-        return self._status
+        """A snapshot copy: ``_sync`` mutates the live state between awaits."""
+        st = self._status
+        return dataclasses.replace(st, calendars=[dataclasses.replace(c) for c in st.calendars])
 
     # --- sync --------------------------------------------------------------------------------------
 
@@ -173,7 +188,13 @@ class CalendarService:
         await self._finish(now, ok, auth_error or first_error)
         return ok
 
-    def _write(self, calendar_id: str, events: list[CalendarEvent], window, now: dt.datetime) -> None:
+    def _write(
+        self,
+        calendar_id: str,
+        events: list[CalendarEvent],
+        window: tuple[dt.datetime, dt.datetime],
+        now: dt.datetime,
+    ) -> None:
         with self._pool.connection() as conn:
             with db.transaction(conn):
                 store.replace_window(conn, calendar_id, events, window[0], window[1], now)
@@ -232,4 +253,5 @@ class CalendarService:
         """The ``calendar:tick`` job body: the optional sync, then the event-start check (prd3 section 3)."""
         if self.sync_due(now):
             await self.sync()
+            now = self._clock()  # a slow sync must not make a started meeting look upcoming
         await starting.publish_due(self, now)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import datetime as dt
 import logging
 from collections.abc import Iterable, Sequence
@@ -95,7 +94,7 @@ def _to_upcoming(item: store.DayItem) -> UpcomingEvent:
 
 def _load_upcoming(service: CalendarService, now: dt.datetime, horizon: dt.datetime) -> list[UpcomingEvent]:
     assert service.config is not None
-    with service._pool.connection() as conn:
+    with service.pool.connection() as conn:
         items = store.upcoming_timed(conn, service.config.calendar_ids, now, horizon)
     return [_to_upcoming(i) for i in items]
 
@@ -103,46 +102,52 @@ def _load_upcoming(service: CalendarService, now: dt.datetime, horizon: dt.datet
 def _mark(
     service: CalendarService, ev: UpcomingEvent, n: int, now: dt.datetime
 ) -> list[EmailCandidate] | None:
-    """One DB call: dedupe row in a transaction; related mail read after the commit. None = already marked."""
-    with service._pool.connection() as conn:
+    """One DB call: dedupe row in a transaction; related mail read after the commit. None = already marked.
+
+    A failing related-mail read must not lose the reminder: it is logged and the event goes out without it.
+    """
+    with service.pool.connection() as conn:
         with db.transaction(conn):
             fresh = store.mark_notified(conn, ev.google_id, ev.start, n, now)
         if not fresh:
             return None
-        return store.related_for(conn, ev.attendees, ev.organizer, ev.title, now)
+        try:
+            return store.related_for(conn, ev.attendees, ev.organizer, ev.title, now)
+        except Exception as exc:
+            log.warning("related emails unavailable for %s in %d min: %s", ev.google_id, n, exc)
+            return []
 
 
 def _unmark(service: CalendarService, ev: UpcomingEvent, n: int) -> None:
-    with service._pool.connection() as conn:
+    with service.pool.connection() as conn:
         with db.transaction(conn):
             store.unmark_notified(conn, ev.google_id, ev.start, n)
-
-
-def _slot(service: CalendarService):
-    return service._db_slot()
 
 
 async def publish_due(service: CalendarService, now: dt.datetime) -> int:
     """Publish every due (event, N) not yet notified; returns how many were published."""
     lead = service.lead_minutes
-    if not lead or service.config is None or service._bus is None:
+    bus = service.bus
+    if not lead or service.config is None or bus is None:
         return 0
     horizon = now + dt.timedelta(minutes=max(lead))
-    async with _slot(service):
+    async with service.db_slot():
         upcoming = await asyncio.to_thread(_load_upcoming, service, now, horizon)
     published = 0
     for ev, n in due_starts(upcoming, lead, now):
-        async with _slot(service):
+        async with service.db_slot():
             related = await asyncio.to_thread(_mark, service, ev, n, now)
         if related is None:
             continue
         try:
-            service._bus.publish(Event(EVENT_TYPE, now, None, event_data(ev, n, related)))
+            bus.publish(Event(EVENT_TYPE, now, None, event_data(ev, n, related)))
         except BusFull:
             log.warning("calendar.event_starting not published (bus full): %s in %d min", ev.google_id, n)
-            with contextlib.suppress(Exception):
-                async with _slot(service):
+            try:
+                async with service.db_slot():
                     await asyncio.to_thread(_unmark, service, ev, n)
+            except Exception as exc:
+                log.error("could not unmark calendar_notified for %s in %d min: %s", ev.google_id, n, exc)
             continue
         published += 1
     return published

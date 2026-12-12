@@ -102,13 +102,17 @@ def test_live_rules_post_the_meeting_alert_and_the_summary(settings, tmp_path):
         by_title = {p["title"]: p for p in posts(route)}
         assert len(route.calls) == 2
         alert = by_title["Reunión en 10 min: Revisión trimestral"]
-        assert alert["priority"] == 4 or alert["priority"] == "high"
+        assert alert["priority"] == 4  # NtfyClient sends PRIORITIES["high"]
         assert alert["message"].splitlines() == [
             "11:00-12:00 · Sala 2",
             "✉ Ana — Re: Revisión trimestral: cifras",
         ]
         summary = next(p for t, p in by_title.items() if not t.startswith("Reunión en"))
-        assert "Revisión trimestral" in summary["message"]
+        assert summary["message"].splitlines() == [
+            "Reuniones (1):",
+            "11:00-12:00 Revisión trimestral · Sala 2",
+            "Huecos libres (30 min o más): 12:00-18:00",
+        ]
     finally:
         conn.close()
 

@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from app.agenda.model import CalendarEvent, local_midnight
 from app.agenda.related import (
@@ -33,7 +34,7 @@ ON CONFLICT(calendar_id, google_id) DO UPDATE SET
 """
 
 
-def _row(e: CalendarEvent, now: str) -> dict:
+def _row(e: CalendarEvent, now: str) -> dict[str, Any]:
     return {
         "calendar_id": e.calendar_id,
         "google_id": e.google_id,
@@ -139,15 +140,20 @@ def _item(r: sqlite3.Row | tuple) -> DayItem:
     )
 
 
-def _first_calendar(items: Sequence[DayItem], calendar_ids: Sequence[str]) -> list[DayItem]:
-    """Keep one row per google_id: the one from the first calendar in config order."""
+def _best_by_google_id(items: Sequence[DayItem], calendar_ids: Sequence[str]) -> dict[str, DayItem]:
+    """One pass: per google_id, the row from the first calendar in config order."""
     order = {c: i for i, c in enumerate(calendar_ids)}
     best: dict[str, DayItem] = {}
     for it in items:
         cur = best.get(it.google_id)
         if cur is None or order.get(it.calendar_id, 1 << 30) < order.get(cur.calendar_id, 1 << 30):
             best[it.google_id] = it
-    return list(best.values())
+    return best
+
+
+def _first_calendar(items: Sequence[DayItem], calendar_ids: Sequence[str]) -> list[DayItem]:
+    """Keep one row per google_id: the one from the first calendar in config order."""
+    return list(_best_by_google_id(items, calendar_ids).values())
 
 
 def day_view(conn: sqlite3.Connection, calendar_ids: Sequence[str], day: dt.date) -> DayView:
@@ -183,8 +189,8 @@ def upcoming_timed(
 
 
 def _first_calendar_ordered(items: list[DayItem], calendar_ids: Sequence[str]) -> list[DayItem]:
-    keep = {id(i) for i in _first_calendar(items, calendar_ids)}
-    return [i for i in items if id(i) in keep]
+    best = _best_by_google_id(items, calendar_ids)
+    return [i for i in items if best[i.google_id] is i]
 
 
 def mark_notified(
@@ -250,16 +256,17 @@ def related_for(
     addresses = list(dict.fromkeys([*attendees, *([organizer] if organizer else [])]))
     by_address = emails_from(conn, addresses, since, RELATED_MAX)
     words = title_words(title)
-    recent = recent_emails(conn, since) if words else []
+    recent = recent_emails(conn, since) if words and len(by_address) < RELATED_MAX else []
     return rank_related(by_address, recent, words)
 
 
 def pending_vip(conn: sqlite3.Connection, since: dt.datetime) -> VipPending:
+    where = "level = 'vip' AND archived_at IS NULL AND duplicate_of IS NULL AND received_at >= ?"
+    count = conn.execute(f"SELECT COUNT(*) FROM emails WHERE {where}", (iso_utc(since),)).fetchone()[0]
     rows = conn.execute(
-        "SELECT from_name, from_addr, subject, received_at FROM emails WHERE level = 'vip' "
-        "AND archived_at IS NULL AND duplicate_of IS NULL AND received_at >= ? "
-        "ORDER BY received_at DESC, id DESC",
-        (iso_utc(since),),
+        f"SELECT from_name, from_addr, subject, received_at FROM emails WHERE {where} "
+        "ORDER BY received_at DESC, id DESC LIMIT ?",
+        (iso_utc(since), VIP_MAX),
     ).fetchall()
-    items = tuple((r[0] or r[1], r[2]) for r in rows[:VIP_MAX])
-    return VipPending(count=len(rows), items=items)
+    items = tuple((r[0] or r[1], r[2]) for r in rows)
+    return VipPending(count=count, items=items)

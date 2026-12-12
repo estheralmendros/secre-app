@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app import db
+from app.agenda import store as agenda_store
 from app.mail import store
 from app.main import create_app
 from app.rules.registry import JobContext
@@ -97,27 +98,25 @@ def test_sync_state_primary_key(conn):
         insert(conn, "calendar_sync_state", calendar_id="primary", last_success_at="y", event_count=2)
 
 
-UPCOMING = (
-    "SELECT * FROM events WHERE all_day = 0 AND transparent = 0 AND start_utc > :now "
-    "AND start_utc <= :horizon "
-    "AND +calendar_id IN (SELECT value FROM json_each(:ids)) ORDER BY start_utc, id"
-)
-
-
 def test_upcoming_starts_uses_the_start_index_without_a_sort(conn):
-    p = plan(conn, UPCOMING, {"now": "a", "horizon": "b", "ids": '["primary"]'})
+    p = plan(conn, agenda_store.UPCOMING_SQL, {"now": "a", "horizon": "b", "ids": '["primary"]'})
     assert "ix_events_start" in p
     assert "TEMP B-TREE" not in p
 
 
 def test_related_emails_uses_the_received_at_index(conn):
+    p = plan(conn, agenda_store.RECENT_EMAILS_SQL, {"since": "2026-12-01T00:00:00Z", "limit": 500})
+    assert "ix_emails_received_at" in p
+
+
+def test_emails_from_uses_the_received_at_index_without_a_sort(conn):
     p = plan(
         conn,
-        "SELECT id FROM emails WHERE received_at >= ? AND level != 'noise' AND duplicate_of IS NULL "
-        "ORDER BY received_at DESC",
-        ("2026-12-01T00:00:00Z",),
+        agenda_store.EMAILS_FROM_SQL,
+        {"addrs": '["a@x.com"]', "since": "2026-12-01T00:00:00Z", "limit": 5},
     )
     assert "ix_emails_received_at" in p
+    assert "TEMP B-TREE" not in p
 
 
 def test_pending_digest_keeps_the_partial_index(conn):

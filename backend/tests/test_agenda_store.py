@@ -286,6 +286,18 @@ def test_related_for_ranks_address_before_title_words(conn):
     assert [c.email_id for c in got] == [by_org, by_addr, by_word]
 
 
+def test_related_for_skips_the_recent_scan_when_address_matches_fill_the_list(conn, monkeypatch):
+    for i in range(store.RELATED_MAX):
+        mail(conn, subject=f"hola {i}")
+
+    def boom(*a, **k):
+        raise AssertionError("recent_emails must not run")
+
+    monkeypatch.setattr(store, "recent_emails", boom)
+    got = store.related_for(conn, ["ana@x.com"], "", "Revisión trimestral", EMAIL_NOW)
+    assert len(got) == store.RELATED_MAX
+
+
 def test_related_for_without_emails_is_empty(conn):
     assert store.related_for(conn, ["ana@x.com"], "", "Revisión trimestral", EMAIL_NOW) == []
 

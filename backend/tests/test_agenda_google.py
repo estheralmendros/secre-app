@@ -181,6 +181,8 @@ def forbidden(reason):
             "http 403 accessNotConfigured on events.list (primary)",
         ),
         (403, "<html>", CalendarApiError, "http 403 on events.list (primary)"),
+        (403, forbidden("bad reason\nwith <junk>"), CalendarApiError, "http 403 on events.list (primary)"),
+        (403, forbidden("x" * 65), CalendarApiError, "http 403 on events.list (primary)"),
         (400, {}, CalendarApiError, "http 400 on events.list (primary)"),
         (200, "not json", CalendarApiError, "bad response from events.list (primary)"),
         (200, {"items": "nope"}, CalendarApiError, "bad response from events.list (primary)"),
@@ -210,6 +212,16 @@ def test_transport_errors_are_transient_with_class_name_only(config, clock):
         with pytest.raises(CalendarTransientError) as exc:
             run(config, clock, None)
     assert str(exc.value) == "network: ReadTimeout"
+
+
+@pytest.mark.parametrize("exc", [httpx.DecodingError("zlib secret"), httpx.TooManyRedirects("loop")])
+def test_other_request_errors_are_transient(config, clock, exc):
+    with respx.mock() as router:
+        respx_google(router)
+        router.get(url__regex=EVENTS_RE).mock(side_effect=exc)
+        with pytest.raises(CalendarTransientError) as err:
+            run(config, clock, None)
+    assert str(err.value) == f"network: {type(exc).__name__}"
 
 
 def test_401_then_200_refreshes_and_retries_once(config, clock):
@@ -276,3 +288,4 @@ def test_no_secret_in_messages_logs_or_repr(config, clock, caplog):
     for secret in (CLIENT_SECRET, REFRESH_TOKEN):
         assert secret not in text
     assert ACCESS_TOKEN not in "\n".join(messages + logs) + repr(client_holder["c"])
+    assert ACCESS_TOKEN not in repr(vars(client_holder["c"]))

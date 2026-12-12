@@ -245,6 +245,18 @@ check '! grep -q "calendar.yml.example" "$CALLS"' &&
 check '! grep -q "calendar.yml created" <<<"$OUT"' &&
 check '! grep -q "rt-S3cr3t-XYZ" <<<"$OUT"' && done_t
 
+t "calendar: an existing file with a wrong mode (644) is chmod 640 again, content unchanged"
+run
+printf 'refresh_token: "rt-S3cr3t-XYZ"\n' > "$R/etc/assistant/calendar.yml"
+chmod 644 "$R/etc/assistant/calendar.yml"
+before="$(md5sum < "$R/etc/assistant/calendar.yml")"
+: > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check '[ "$before" = "$(md5sum < "$R/etc/assistant/calendar.yml")" ]' &&
+check 'called "chmod 640 $R/etc/assistant/calendar.yml"' &&
+check '! grep -q "calendar.yml.example" "$CALLS"' &&
+check '! grep -q "rt-S3cr3t-XYZ" <<<"$OUT"' && done_t
+
 t "an existing /etc/assistant with another owner/mode (0.1.x: root:root 700) is reported and fixed, only that path"
 run
 export FAKE_ETC_STAT="root:root 700"

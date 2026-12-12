@@ -88,7 +88,7 @@ class GoogleCalendarClient:
     async def _send(self, send: Callable[[], Any]) -> httpx.Response:
         try:
             return await send()
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:
             raise CalendarTransientError(f"network: {type(exc).__name__}") from None
 
     async def _refresh(self) -> str:
@@ -151,6 +151,8 @@ class GoogleCalendarClient:
             reason = _error_reason(body)
             if reason in _RATE_REASONS:
                 raise CalendarTransientError(f"http 403 on {where}")
+            if reason is not None and not (reason.isalnum() and len(reason) <= 64):
+                reason = None  # never copy unchecked text from Google into messages, logs or alerts
             raise CalendarApiError(f"http 403 {reason} on {where}" if reason else f"http 403 on {where}")
         if status == 404:
             raise CalendarApiError(f"calendar not found: {calendar_id}")

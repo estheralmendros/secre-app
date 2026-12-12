@@ -102,6 +102,8 @@ def _bounds(
 
 
 def normalize(item: Mapping[str, Any], calendar_id: str) -> CalendarEvent | None:
+    if not isinstance(item, Mapping):
+        return None
     google_id = item.get("id")
     if not isinstance(google_id, str) or not google_id:
         return None

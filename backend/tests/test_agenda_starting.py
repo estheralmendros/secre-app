@@ -229,7 +229,8 @@ def test_two_lead_times_run_only_their_own_rule(settings, clock, tmp_path, conn)
 def test_downtime_sends_nothing_late(settings, clock, tmp_path, conn):
     app, svc = build(settings, clock, tmp_path)
     insert_event(conn, "g1", LOCAL_11)
-    assert tick(clock, svc, 10, 1) == 0
+    assert tick(clock, svc, 9, 44) == 0  # last tick before the outage: nothing due yet
+    assert tick(clock, svc, 10, 1) == 0  # back up after the meeting started
     assert svc._bus.events == []
 
 
@@ -356,6 +357,54 @@ def test_tick_runs_the_start_check_after_sync(settings, clock, tmp_path, conn, m
     clock.now = utc(9, 55)
     asyncio.run(svc.tick(clock.now))
     assert order == ["due", "publish"] and len(svc._bus.events) == 1
+
+
+def test_tick_rereads_the_clock_after_a_slow_sync(settings, clock, tmp_path, conn):
+    app, svc = build(settings, clock, tmp_path)
+    insert_event(conn, "g1", LOCAL_11)
+    clock.now = utc(9, 55)
+    monkey_now = clock.now
+    svc.sync_due = lambda now: True
+
+    async def slow_sync():
+        clock.now = utc(10, 1)  # the meeting started while syncing
+        return True
+
+    svc.sync = slow_sync
+    asyncio.run(svc.tick(monkey_now))
+    assert svc._bus.events == []
+
+
+def test_related_failure_still_publishes_and_next_pair_proceeds(
+    settings, clock, tmp_path, conn, monkeypatch, caplog
+):
+    app, svc = build(settings, clock, tmp_path)
+    insert_event(conn, "g1", LOCAL_11)
+    insert_event(conn, "g2", LOCAL_11 + dt.timedelta(minutes=5), title="Otra")
+
+    def boom(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(starting.store, "related_for", boom)
+    with caplog.at_level(logging.WARNING):
+        assert tick(clock, svc, 9, 55) == 2
+    assert [e.data["event_id"] for e in svc._bus.events] == ["g1", "g2"]
+    assert all(e.data["related_emails"] == [] for e in svc._bus.events)
+    assert "related" in caplog.text
+
+
+def test_failed_unmark_is_logged(settings, clock, tmp_path, conn, monkeypatch, caplog):
+    app, svc = build(settings, clock, tmp_path)
+    insert_event(conn, "g1", LOCAL_11)
+    svc._bus.full = True
+
+    def boom(*a, **k):
+        raise RuntimeError("unmark exploded")
+
+    monkeypatch.setattr(starting.store, "unmark_notified", boom)
+    with caplog.at_level(logging.ERROR):
+        assert tick(clock, svc, 9, 55) == 0
+    assert "could not unmark" in caplog.text and "g1" in caplog.text and "unmark exploded" in caplog.text
 
 
 def test_disabled_service_publishes_nothing(settings, clock, tmp_path, conn):
