@@ -224,6 +224,27 @@ check '! grep -q "created from the example" <<<"$OUT"' &&
 check '! grep -qi "password:\|S3cr3t" <<<"$OUT"' &&
 check 'awk "/^==> 4\\/9/{f=1;next} /^==> 5\\/9/{f=0} f" <<<"$OUT" | grep -qx "ok (already done)"' && done_t
 
+t "calendar: the file is created from the example (root:assistant 640) and never printed"
+run
+check '[ "$RC" = 0 ]' &&
+check 'grep -qx "install -o root -g assistant -m 640 $DEPLOY/calendar.yml.example $R/etc/assistant/calendar.yml" "$CALLS"' &&
+check 'cmp -s "$DEPLOY/calendar.yml.example" "$R/etc/assistant/calendar.yml"' &&
+check 'grep -q "calendar.yml created from the example" <<<"$OUT"' &&
+check '! grep -qi "refresh_token" <<<"$OUT"' && done_t
+
+t "calendar: an existing edited file is kept byte-identical, chown/chmod only, never printed"
+run
+printf 'refresh_token: "rt-S3cr3t-XYZ"\n' > "$R/etc/assistant/calendar.yml"
+before="$(md5sum < "$R/etc/assistant/calendar.yml")"
+: > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check '[ "$before" = "$(md5sum < "$R/etc/assistant/calendar.yml")" ]' &&
+check 'called "chown root:assistant $R/etc/assistant/calendar.yml"' &&
+check 'called "chmod 640 $R/etc/assistant/calendar.yml"' &&
+check '! grep -q "calendar.yml.example" "$CALLS"' &&
+check '! grep -q "calendar.yml created" <<<"$OUT"' &&
+check '! grep -q "rt-S3cr3t-XYZ" <<<"$OUT"' && done_t
+
 t "an existing /etc/assistant with another owner/mode (0.1.x: root:root 700) is reported and fixed, only that path"
 run
 export FAKE_ETC_STAT="root:root 700"

@@ -2,7 +2,7 @@
 # One-time (idempotent) host setup for the assistant. Run on the Pi from the deploy account:
 #   sudo bash setup_assistant.sh
 #   sudo DEPLOY_USER=<user> [ASSISTANT_LOGINS=<a@b,...>] bash setup_assistant.sh   (e.g. when running as root)
-# Expects assistant.service, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
+# Expects assistant.service, assistant.env.example, email-accounts.yml.example, calendar.yml.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
 # Every step checks before it acts and prints "==> step" then "ok (already done)" or the actions it took ("  + ...").
 # It touches only the assistant's own files and the ntfy package; it does not start the assistant (the first
 # deploy does). ASSISTANT_SETUP_ROOT prefixes every absolute path (tests only).
@@ -112,7 +112,7 @@ fi
 install -d -o root -g assistant -m 750 "$R/etc/assistant"
 end_step
 
-step "4/9 Configuration /etc/assistant (assistant.env, email-accounts.yml)"
+step "4/9 Configuration /etc/assistant (assistant.env, email-accounts.yml, calendar.yml)"
 if [ ! -f "$ENV_FILE" ]; then
   install -o root -g root -m 600 "$HERE/assistant.env.example" "$ENV_FILE"
   act "created from assistant.env.example"
@@ -133,6 +133,15 @@ if [ ! -f "$ACCOUNTS_FILE" ]; then
 else
   chown root:assistant "$ACCOUNTS_FILE"
   chmod 640 "$ACCOUNTS_FILE"
+fi
+# Calendar file (secrets): same handling; content is never read or printed.
+CALENDAR_FILE="$R/etc/assistant/calendar.yml"
+if [ ! -f "$CALENDAR_FILE" ]; then
+  install -o root -g assistant -m 640 "$HERE/calendar.yml.example" "$CALENDAR_FILE"
+  act "calendar.yml created from the example"
+else
+  chown root:assistant "$CALENDAR_FILE"
+  chmod 640 "$CALENDAR_FILE"
 fi
 end_step
 
@@ -290,4 +299,4 @@ end_step
 step "9/9 Exposure check"
 bash "$HERE/check_assistant_exposure.sh" || echo "(Hasta el primer despliegue el puerto 8001 no escucha: ejecuta deploy.sh y vuelve a comprobar.)"
 echo
-echo "Hecho. Siguiente: edita /etc/assistant/assistant.env y /etc/assistant/email-accounts.yml (cuentas de correo) si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."
+echo "Hecho. Siguiente: edita /etc/assistant/assistant.env /etc/assistant/email-accounts.yml (cuentas de correo) y /etc/assistant/calendar.yml (calendario) si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."

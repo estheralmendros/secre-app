@@ -1,0 +1,19 @@
+# /etc/assistant/calendar.yml - root:assistant, mode 640. Created by setup_assistant.sh.
+# Calendario de Google (solo lectura). Contiene secretos: no lo compartas ni lo subas al repositorio.
+# Sin contenido (todo comentado) el calendario está desactivado. Tras editar: sudo systemctl restart assistant
+# Genera client_id, client_secret y refresh_token en el PC con:
+#   python -m app.cli calendar-auth --client-secret <archivo>.json
+# Guía: deploy/INSTALL.md, "Calendar (Google)".
+#
+# client_id: "1234567890-abc123.apps.googleusercontent.com"
+# client_secret: "GOCSPX-..."
+# refresh_token: "1//0g..."
+# calendar_ids: [primary]
+# working_hours:                # días mon..sun; rangos HH:MM-HH:MM separados por comas; sin día = no laborable
+#   mon: "09:00-14:00, 15:00-18:00"
+#   tue: "09:00-14:00, 15:00-18:00"
+#   wed: "09:00-14:00, 15:00-18:00"
+#   thu: "09:00-14:00, 15:00-18:00"
+#   fri: "09:00-15:00"
+# min_free_minutes: 30          # hueco libre mínimo (5..480)
+# sync_minutes: 10              # cada cuántos minutos se sincroniza (5..15)

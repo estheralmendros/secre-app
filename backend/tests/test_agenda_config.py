@@ -4,6 +4,7 @@ import dataclasses
 import datetime as dt
 import logging
 import pathlib
+import re
 from pathlib import Path
 
 import pytest
@@ -88,9 +89,23 @@ def test_disabled_cases(tmp_path, caplog):
 
 def test_shipped_example_file_disables_calendar():
     example = Path(__file__).resolve().parents[2] / "deploy" / "calendar.yml.example"
-    if not example.exists():
-        pytest.skip("deploy/calendar.yml.example is added by prd4")
     assert load_calendar_config(example, explicit=True) is None
+
+
+def test_shipped_example_loads_once_uncommented(tmp_path):
+    example = Path(__file__).resolve().parents[2] / "deploy" / "calendar.yml.example"
+    lines = []
+    for line in example.read_text(encoding="utf-8").splitlines():
+        body = line[2:] if line.startswith("# ") else None
+        # key lines (top level or indented under working_hours) lose their "# " prefix; prose stays commented
+        is_key = body is not None and re.match(r"\s*[a-z_]+:", body) and "Guía" not in body
+        if is_key:
+            lines.append(body)
+        else:
+            lines.append(line)
+    cfg = load(tmp_path, "\n".join(lines) + "\n", explicit=True)
+    assert isinstance(cfg, CalendarConfig)
+    assert cfg.calendar_ids == ("primary",) and cfg.sync_minutes == 10
 
 
 @pytest.mark.parametrize(

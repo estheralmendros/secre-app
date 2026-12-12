@@ -87,6 +87,49 @@ read it). Always use an app password, never the main one. With `accounts: []` em
 8. **Backups and restore**: the accounts file is NOT in the encrypted backup (it holds secrets). After a restore
    on a new SD card, recreate it from your notes and new app passwords.
 
+## Calendar (Google)
+
+Read-only sync of Google Calendar. The settings live in `/etc/assistant/calendar.yml` (`root:assistant`, mode 640;
+created from the example by `setup_assistant.sh`). A missing or fully commented file means the calendar is off.
+
+1. **Google Cloud project** (once, in a browser on the PC): at console.cloud.google.com create a project (e.g.
+   `asistente`); APIs & Services, Library: enable **Google Calendar API**.
+2. **OAuth consent screen** (Google Auth Platform): user type **External**, app name and support email, add the
+   scope `.../auth/calendar.readonly` under Data access, and add yourself as a test user while setting it up.
+   Then, under Audience, **Publish app** so the publishing status is **In production**. **Important:** in
+   "Testing" status Google expires refresh tokens after 7 days and the sync would break every week. The app
+   stays unverified; that is fine for personal use: during consent Google shows "Google hasn't verified this
+   app", choose Advanced, then "Go to asistente (unsafe)".
+3. **OAuth client**: Clients, Create client, application type **Desktop app**; download the JSON
+   (`client_secret_....json`). Keep it on the PC, outside the repository.
+4. **Authorize on the PC**: `cd backend && .venv/Scripts/python -m app.cli calendar-auth --client-secret
+   <path to the JSON>` (`bin/` on Linux; no `ASSISTANT_*` variables needed). Approve read-only access in the
+   browser that opens (or open the printed URL). The command prints a YAML block.
+5. **Apply on the Pi**: `sudoedit /etc/assistant/calendar.yml`, paste the block, edit `working_hours` (days
+   `mon`..`sun`, ranges `HH:MM-HH:MM` separated by commas; a missing day is non-working) and `calendar_ids`
+   (`primary` is the main calendar; other ids are in Google Calendar, Settings, the calendar, "Integrate
+   calendar", Calendar ID). Then `sudo systemctl restart assistant`. Check `GET /api/v1/calendar/status`
+   (`enabled: true`, `last_success_at` set, `last_error: null`) or `journalctl -u assistant -n 50`
+   (`calendar sync ok`). A file with an error makes the service refuse to start; the journal names the file and
+   key (never the secret).
+6. **Existing Pi**: copy the new `deploy/` to the root-owned checkout and re-run `sudo bash setup_assistant.sh`
+   to create `/etc/assistant/calendar.yml` from the example (calendar disabled until filled), then
+   `make deploy`. Either order works: a missing file only means "calendar disabled".
+7. **Default rules on an existing Pi** (the rules dir is not empty, so nothing is seeded):
+   `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/calendario-*.yml /var/lib/assistant/rules/`
+   (the watcher loads them live, both in dry run).
+8. **Dry run workflow**: read `GET /api/v1/runs?rule=calendario-resumen-manana` and `?rule=calendario-reunion`
+   for a few days, then set `dry_run: false` in each file.
+9. **Custom lead times**: a rule with `when: {calendar.event_starting: {minutes_before: 30}}` (1..120) and any
+   `if` on the event data (`title`, `location`, `attendees`, `calendar_id`...).
+10. **"Calendario: acceso denegado" alert**: the refresh token was revoked or expired (password change, access
+    removed at myaccount.google.com/permissions, or the app left in "Testing"). Repeat step 4, replace the three
+    secret lines on the Pi, restart. A "sincronización restablecida" notice follows.
+11. **Backups and restore**: `calendar.yml` is NOT in the encrypted backup (secrets); the `events` table is.
+    After a restore on a new SD card, repeat steps 4-5.
+12. **Turning it off**: comment out the file's content (or delete the file) and restart; revoke the access at
+    myaccount.google.com/permissions if it is not coming back.
+
 ## Deploying
 
 `bash deploy/deploy.sh <pi-host>` (Linux/macOS/Git Bash; `SKIP_CHECKS=1` skips lint and tests) or
@@ -99,6 +142,7 @@ whether the service is stopped or unhealthy, with the journal command and the sn
 ## Restore
 
 The email accounts file is not part of the backup: see "Email accounts", item 8.
+The calendar file is not part of the backup either: see "Calendar (Google)", item 11.
 
 1. Stop the service: `sudo systemctl stop assistant`.
 2. Restore the files. From a backup, decrypt it on the PC in an empty directory:

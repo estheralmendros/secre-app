@@ -6,7 +6,7 @@ Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (
 fully separate app (own user, dirs, DB, unit). Features plug in through the rules registry.
 
 **This is a local-only personal repo:** no git remotes (`git remote -v` is empty). Never push, never create
-PRs. Specs live in `specs/core-platform/` and `specs/email-triage/` (prd..prd4 + implementation-notes; git-ignored):
+PRs. Specs live in `specs/core-platform/`, `specs/email-triage/` and `specs/calendar/` (prd..prd4 + implementation-notes; git-ignored):
 
 - `prd.md` - shared context, conventions, config, DB, bus, auth, notifier, API, CLI.
 - `prd2.md` - rules grammar, registry, engine, loader, runner, built-in actions, scheduler, backup.
@@ -32,10 +32,10 @@ PRs. Specs live in `specs/core-platform/` and `specs/email-triage/` (prd..prd4 +
 | `make test-pi-compat` | optional (needs docker): backend tests on Python 3.11 + SQLite 3.40 (`python:3.11-slim-bookworm`); not part of `make test` |
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout` (`bin/` on Linux).
-CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | calendar-auth --client-secret <json>` (PC)
+CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | calendar-auth --client-secret <json>` (runs on the PC; needs no `ASSISTANT_*` variable)
 (needs `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
-pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars (incl. `ASSISTANT_EMAIL_ACCOUNTS`): `backend/app/config.py`,
+pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars (incl. `ASSISTANT_EMAIL_ACCOUNTS`, `ASSISTANT_CALENDAR_CONFIG`): `backend/app/config.py`,
 `deploy/assistant.env.example`.
 
 ## Layout
@@ -59,7 +59,7 @@ backend/app/
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin (email triage)
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only Google Calendar sync into `events`, free slots, `calendar.event_starting`, `calendar.summary`)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
-deploy/          assistant.service, hardening/, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
+deploy/          assistant.service, hardening/, assistant.env.example, email-accounts.yml.example, calendar.yml.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands on PATH)
 ```
 
@@ -77,7 +77,7 @@ deploy/          assistant.service, hardening/, assistant.env.example, email-acc
   limiter). **Every write goes through `with db.transaction(conn):`**; state checks happen inside it.
 - Domain logic is pure: all of `app/rules/` except `loader.py`, `runner.py` and `wiring.py` does no I/O and
   takes `now` as a parameter. Never hold a cursor past the request.
-- **Never create a table named `events`** (`agenda/` owns it). Single user, many devices.
+- The `events` table belongs to the calendar feature (`app/agenda/`): other features may read it, never create or write it. Single user, many devices.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
   Ruff: line length 110, `py311`. Runtime deps are exactly the 11 packages of `requirements.txt`
   (pinned in `constraints.txt`, which also pins their closure plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`
@@ -91,10 +91,12 @@ deploy/          assistant.service, hardening/, assistant.env.example, email-acc
   (see `rules/actions/notify.py`) and call it from `default_registry()` in `rules/registry.py` at the marked
   spot. Names match `^[a-z][a-z0-9_]*$` (triggers/actions may be dotted, e.g. `email.received`). Add pure
   unit tests next to `test_rules_registry.py`. Events from a feature enter via `EventBus.publish`.
+  Triggers may take parameters (`calendar.event_starting` with `minutes_before`: validated by the trigger's
+  `validate`, filtered by its `match`); jobs reach feature services through `JobContext.services`.
 - Actions reach feature services via `ctx.services[<name>]` and the DB via `ctx.pool` + `ctx.db_slot`; feature
   services are registered in `app.state.services`.
 - **Migration**: add `backend/app/migrations/000N_name.sql` (next number, never edit an applied one); it is
-  applied once on startup and by `assistant-cli migrate`. Tables must not be named `events`.
+  applied once on startup and by `assistant-cli migrate`. Never create a table named `events`.
 
 ## Rule grammar (summary; full spec in `specs/core-platform/prd2.md` sections 1-2)
 
@@ -112,15 +114,15 @@ make a rule invalid; the loader keeps the last valid version and reloads live. E
 - Never bind `0.0.0.0`/`[::]` (127.0.0.1 only). Never use Funnel, `tailscale serve reset` or `--https=443`.
 - Never delete mail, never EXPUNGE, never set `\Seen`, never move or label into Trash/Spam/Junk; email secrets
   only in `/etc/assistant/email-accounts.yml`.
+- The calendar is read-only (scope `calendar.readonly`): never create, edit or delete events; calendar secrets only in `/etc/assistant/calendar.yml`.
 - Never edit or read `D:\proyectos\bank` from here except as a read-only reference.
 
 ## Restore a backup
 
-On the PC (in an empty dir): `age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x` (gives `assistant.db` +
-`rules/`). On the Pi: `sudo systemctl stop assistant`; copy `assistant.db` over `/var/lib/assistant/assistant.db`
-(owner `assistant`, mode 600) and `rules/` into `/var/lib/assistant/`, delete `assistant.db-wal` and `-shm`;
-`sudo assistant-cli migrate`; `sudo systemctl start assistant`; `curl -fsS http://127.0.0.1:8001/api/health`.
-See `deploy/INSTALL.md`.
+Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`: `assistant.db` + `rules/`), stop the
+service on the Pi, copy both over `/var/lib/assistant/` (owner `assistant`, db mode 600), delete `assistant.db-wal`/`-shm`,
+`sudo assistant-cli migrate`, start, check `/api/health`. Full steps: `deploy/INSTALL.md`. The email and calendar secret
+files are not in the backup.
 
 ## Testing approach
 
