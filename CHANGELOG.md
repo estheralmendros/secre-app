@@ -2,6 +2,30 @@
 
 Every release has an entry here; `backend/tests/test_version.py` checks that `version.txt` has one.
 
+## 0.2.0
+
+Email triage: the assistant watches your IMAP inboxes and sorts new mail without ever deleting it, marking it
+read or moving it to Trash/Spam.
+
+- Accounts: Gmail and generic IMAP (e.g. iCloud) accounts in `/etc/assistant/email-accounts.yml` (path set by
+  `ASSISTANT_EMAIL_ACCOUNTS`). Without the file, email is off. A bad file stops startup with a clear error and
+  never prints a password.
+- Connector: one IMAP IDLE watcher per account (new `aioimaplib` dependency). It reads headers and a short
+  excerpt only and starts from the current newest message, so old mail is never processed. It reconnects with
+  backoff, and a long outage or a login failure sends one "Correo" alert.
+- Classifier: each message gets a level (`vip`, `normal`, `noise`) and a reason from the `vip`, `muted` and
+  `patterns` lists and newsletter headers. A returned copy of a message is stored as a duplicate. The
+  `patterns` list only accepts valid regular expressions.
+- Rules: new `email.received` trigger, and the actions `email.label`, `email.move`, `email.archive`,
+  `digest.add`, `digest.send` and `email.archived_summary`. Destinations that are Trash, Spam or Junk folders
+  are refused. Device events cannot run email actions, and `email.*` events can only come from the server.
+- Six default email rules (VIP alert, newsletters, muted senders, daily digest, digest queue, weekly archived
+  summary) are seeded in `dry_run`.
+- API: `GET /api/v1/email/status` and `GET /api/v1/inbox` (filters, paging). New migration `0002_email.sql`
+  (`emails`, `email_sync_state`) and a daily prune job.
+- Setup and docs: `setup_assistant.sh` creates `/etc/assistant` (root:assistant 750) and the accounts file from
+  `deploy/email-accounts.yml.example`. INSTALL.md has "Upgrading to 0.2.0" and "Email accounts" sections.
+
 ## 0.1.1
 
 Fixes from the first code review of the core platform.
