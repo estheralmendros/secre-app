@@ -2,6 +2,31 @@
 
 Every release has an entry here; `backend/tests/test_version.py` checks that `version.txt` has one.
 
+## 0.3.0
+
+Calendar: the assistant syncs your Google Calendar read-only (scope `calendar.readonly`). It never creates,
+edits or deletes events. It reminds you before meetings and sends a morning summary of your day.
+
+- Config: `/etc/assistant/calendar.yml` (path set by `ASSISTANT_CALENDAR_CONFIG`) holds the OAuth client, refresh
+  token, calendar ids, working hours per weekday, `min_free_minutes` and `sync_minutes`. Without the file, or with
+  it fully commented, the calendar is off. A bad file stops startup with a clear error and never prints a secret.
+- `assistant-cli calendar-auth --client-secret <json>` (run on the PC) does the Google consent with PKCE on a
+  loopback port and prints the YAML block to paste. An idle connection cannot stall it, and a port that cannot
+  be opened gives a Spanish error.
+- Sync: a `calendar:tick` job (every 60 s) syncs a rolling window at the configured pace. It keeps the last good
+  data on errors and handles paging, a token refresh and a single 401 retry. Repeated failures send one
+  "Calendario" alert and a notice on recovery. A `calendar:prune` job runs daily at 03:55. New migration
+  `0003_calendar.sql` (`events`, `calendar_sync_state`, `calendar_notified`).
+- Rules: new `calendar.event_starting` trigger (with a lead time). The event carries emails related to the
+  meeting's attendees, and each reminder is sent once. New `calendar.summary` action: meetings, all-day events,
+  free slots and pending VIP mail. Devices cannot publish `calendar.*` events. Two default rules (meeting notice,
+  morning summary) are seeded in `dry_run`.
+- API: `GET /api/v1/calendar/today`, `/free-slots` (`date`, `min_minutes`; a day ending at midnight shows
+  `24:00`) and `/status`. With the calendar off, they return 409 `CALENDAR_DISABLED`.
+- Setup and docs: `setup_assistant.sh` creates `calendar.yml` from `deploy/calendar.yml.example` (or fixes the
+  owner and mode of an existing one). INSTALL.md has a "Calendar (Google)" section. The secrets file is not in
+  the backup.
+
 ## 0.2.0
 
 Email triage: the assistant watches your IMAP inboxes and sorts new mail without ever deleting it, marking it
