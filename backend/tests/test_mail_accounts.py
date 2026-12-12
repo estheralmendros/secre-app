@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import Settings
 from app.mail.accounts import EmailAccount, is_forbidden_folder, load_accounts
 from app.main import create_app
 from tests.conftest import LOGIN
@@ -277,6 +278,36 @@ def test_create_app_with_an_unreadable_accounts_file(settings, monkeypatch, capl
     assert "re-run deploy/setup_assistant.sh" in caplog.text
     with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}) as c:
         assert c.get("/api/health").status_code == 200
+
+
+def test_default_path_from_env_unreadable_keeps_the_service_healthy_with_email_off(
+    tmp_path, monkeypatch, caplog
+):
+    """prd4 section 1: upgrade with the old 700 /etc/assistant; variable unset, default path unreadable."""
+    s = Settings.from_env(
+        {
+            "ASSISTANT_DB_PATH": str(tmp_path / "assistant.db"),
+            "ASSISTANT_RULES_DIR": str(tmp_path / "rules"),
+            "ASSISTANT_TAILSCALE_LOGINS": LOGIN,
+            "ASSISTANT_LOG_LEVEL": "WARNING",
+        }
+    )
+    assert s.email_accounts_path.as_posix().endswith("/etc/assistant/email-accounts.yml")
+    assert s.email_accounts_explicit is False
+    _deny_stat(monkeypatch, s.email_accounts_path)  # both patched, as in prd.md: runs on Windows too
+    _deny_open(monkeypatch, s.email_accounts_path)
+    with caplog.at_level(logging.WARNING):
+        app = create_app(s)
+        with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}) as c:
+            assert c.get("/api/health").status_code == 200
+            assert app.state.services["email"].enabled is False
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("re-run deploy/setup_assistant.sh" in r.getMessage() for r in warnings)
+
+
+def test_shipped_example_file_disables_email():
+    example = Path(__file__).resolve().parents[2] / "deploy" / "email-accounts.yml.example"
+    assert load_accounts(example, explicit=True) == ()
 
 
 @pytest.mark.skipif(

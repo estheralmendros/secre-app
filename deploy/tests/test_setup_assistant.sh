@@ -197,6 +197,28 @@ check '! grep -q "^useradd" "$CALLS"' && check '! grep -q "^tailscale serve --bg
 check '! grep -q "assistant-cli.sh" "$CALLS"' &&
 check '! grep -qE "^  \+" <<<"$OUT"' && check '[ "$(grep -c "ok (already done)" <<<"$OUT")" -ge 8 ]' && done_t
 
+t "email accounts: /etc/assistant is root:assistant 750; the file is created from the example (640) and never printed"
+run
+check '[ "$RC" = 0 ]' &&
+check 'grep -qx "install -d -o root -g assistant -m 750 $R/etc/assistant" "$CALLS"' &&
+check 'grep -qx "install -o root -g assistant -m 640 $DEPLOY/email-accounts.yml.example $R/etc/assistant/email-accounts.yml" "$CALLS"' &&
+check 'cmp -s "$DEPLOY/email-accounts.yml.example" "$R/etc/assistant/email-accounts.yml"' &&
+check 'grep -q "email-accounts.yml created from the example" <<<"$OUT"' &&
+check '! grep -qi "password:" <<<"$OUT"' && done_t
+
+t "email accounts: an existing edited file is kept byte-identical, chown/chmod only, step 4 'already done'"
+run
+printf 'accounts:\n  - name: x\n    password: "S3cr3t-Pa55-XYZ"\n' > "$R/etc/assistant/email-accounts.yml"
+before="$(md5sum < "$R/etc/assistant/email-accounts.yml")"
+: > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check '[ "$before" = "$(md5sum < "$R/etc/assistant/email-accounts.yml")" ]' &&
+check 'called "chown root:assistant $R/etc/assistant/email-accounts.yml"' &&
+check '! grep -q "email-accounts.yml.example" "$CALLS"' &&
+check '! grep -q "created from the example" <<<"$OUT"' &&
+check '! grep -qi "password:\|S3cr3t" <<<"$OUT"' &&
+check 'awk "/^==> 4\\/9/{f=1;next} /^==> 5\\/9/{f=0} f" <<<"$OUT" | grep -qx "ok (already done)"' && done_t
+
 t "existing env values are kept; ASSISTANT_LOGINS is used when given"
 mkdir -p "$R/etc/assistant"
 cp "$DEPLOY/assistant.env.example" "$envfile"

@@ -2,7 +2,7 @@
 
 FastAPI + SQLite service (Python 3.11+). Commands, layout, conventions and how to extend it are in
 the root `../CLAUDE.md`; use the root `Makefile` (`make install`, `make dev`, `make test`, `make lint`).
-Specs: `../specs/core-platform/`.
+Specs: `../specs/core-platform/`, `../specs/email-triage/`.
 
 ## Run locally without make
 

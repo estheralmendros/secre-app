@@ -1,0 +1,18 @@
+# /etc/assistant/email-accounts.yml - root:assistant, mode 640. Created by setup_assistant.sh.
+# Cuentas de correo del asistente. Usa SIEMPRE una contraseña de aplicación, nunca la principal.
+# Con la lista vacía el correo está desactivado. Tras editar: sudo systemctl restart assistant
+# Guía: deploy/INSTALL.md, "Email accounts".
+accounts: []
+# Ejemplos (quita el '#' y cambia los valores; deja 'accounts:' sin '[]'):
+# accounts:
+#   - name: personal
+#     provider: gmail
+#     host: imap.gmail.com
+#     user: yo@gmail.com
+#     password: "abcd efgh ijkl mnop"
+#   - name: icloud
+#     provider: imap
+#     host: imap.mail.me.com
+#     user: yo
+#     password: "abcd-efgh-ijkl-mnop"
+#     archive_folder: Archive

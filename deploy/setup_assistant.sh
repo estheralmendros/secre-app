@@ -2,7 +2,7 @@
 # One-time (idempotent) host setup for the assistant. Run on the Pi from the deploy account:
 #   sudo bash setup_assistant.sh
 #   sudo DEPLOY_USER=<user> [ASSISTANT_LOGINS=<a@b,...>] bash setup_assistant.sh   (e.g. when running as root)
-# Expects assistant.service, assistant.env.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
+# Expects assistant.service, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
 # Every step checks before it acts and prints "==> step" then "ok (already done)" or the actions it took ("  + ...").
 # It touches only the assistant's own files and the ntfy package; it does not start the assistant (the first
 # deploy does). ASSISTANT_SETUP_ROOT prefixes every absolute path (tests only).
@@ -106,10 +106,10 @@ for d in /var/lib/assistant /var/lib/assistant/rules; do
   install -d -o assistant -g assistant -m 700 "$R$d"
 done
 [ -d "$R/etc/assistant" ] || act "/etc/assistant"
-install -d -o root -g root -m 700 "$R/etc/assistant"
+install -d -o root -g assistant -m 750 "$R/etc/assistant"
 end_step
 
-step "4/9 Configuration /etc/assistant/assistant.env"
+step "4/9 Configuration /etc/assistant (assistant.env, email-accounts.yml)"
 if [ ! -f "$ENV_FILE" ]; then
   install -o root -g root -m 600 "$HERE/assistant.env.example" "$ENV_FILE"
   act "created from assistant.env.example"
@@ -122,6 +122,15 @@ set_env_if_empty ASSISTANT_PUBLIC_URL "https://$TS_DNS:8443"
 set_env_if_empty ASSISTANT_TAILSCALE_LOGINS "$LOGINS"
 echo "ASSISTANT_PUBLIC_URL=$(env_value ASSISTANT_PUBLIC_URL)"
 echo "ASSISTANT_TAILSCALE_LOGINS=$(env_value ASSISTANT_TAILSCALE_LOGINS)"
+# Email accounts (secrets): created empty from the example only when absent; content is never read or printed.
+ACCOUNTS_FILE="$R/etc/assistant/email-accounts.yml"
+if [ ! -f "$ACCOUNTS_FILE" ]; then
+  install -o root -g assistant -m 640 "$HERE/email-accounts.yml.example" "$ACCOUNTS_FILE"
+  act "email-accounts.yml created from the example"
+else
+  chown root:assistant "$ACCOUNTS_FILE"
+  chmod 640 "$ACCOUNTS_FILE"
+fi
 end_step
 
 step "5/9 ntfy (official apt repository, listening on 127.0.0.1:8002 only)"
@@ -278,4 +287,4 @@ end_step
 step "9/9 Exposure check"
 bash "$HERE/check_assistant_exposure.sh" || echo "(Hasta el primer despliegue el puerto 8001 no escucha: ejecuta deploy.sh y vuelve a comprobar.)"
 echo
-echo "Hecho. Siguiente: edita /etc/assistant/assistant.env si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."
+echo "Hecho. Siguiente: edita /etc/assistant/assistant.env y /etc/assistant/email-accounts.yml (cuentas de correo) si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."

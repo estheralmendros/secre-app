@@ -38,6 +38,50 @@ Everything listens on 127.0.0.1 only. Never use Funnel, `tailscale serve reset` 
     `sudo ntfy user add <name>` and `sudo ntfy access <name> asistente read-only`, then subscribe in the ntfy
     app to `https://<node>.<tailnet>.ts.net:8444`.
 
+## Upgrading to 0.2.0 (email triage)
+
+On a Pi that already runs the core platform, `/etc/assistant` is `root:root 700` and the service (user
+`assistant`) could not read the new accounts file. Upgrade in this order:
+
+1. Copy the new `deploy/` to the root-owned checkout on the Pi that setup runs from (as in "First install").
+2. Run `sudo bash setup_assistant.sh`. `/etc/assistant` becomes `root:assistant 750` and `email-accounts.yml`
+   is created from the example (empty, so email stays off).
+3. Run `make deploy` (or `deploy.ps1`).
+4. Edit the accounts file (see "Email accounts"), then `sudo systemctl restart assistant`.
+
+If step 3 happens first, the service still starts and stays healthy: an unreadable accounts file at the default
+path means "email disabled" and the journal shows a WARNING asking to re-run `setup_assistant.sh`. Email turns
+on after steps 2 and 4.
+
+## Email accounts
+
+The accounts live in `/etc/assistant/email-accounts.yml` (`root:assistant`, mode 640; the deploy user cannot
+read it). Always use an app password, never the main one. With `accounts: []` email is off.
+
+1. **Gmail**: enable 2-Step Verification on the Google account, then create an app password at Google Account,
+   Security, 2-Step Verification, App passwords. If Gmail still shows the setting, check that IMAP access is
+   enabled (Forwarding and POP/IMAP). Use `host: imap.gmail.com`, `user`: the full address, `password`: the
+   16-character app password.
+2. **iCloud**: at account.apple.com, Sign-In and Security, App-Specific Passwords, create one. Use
+   `host: imap.mail.me.com`, `provider: imap`, `user`: usually the name part of the address (`yo`, not
+   `yo@icloud.com`; if login fails try the full address), `archive_folder: Archive`.
+3. **Other IMAP**: `provider: imap`, port 993 with implicit TLS only; the server must support IDLE (and MOVE
+   for the archive and move actions).
+4. **Apply**: `sudoedit /etc/assistant/email-accounts.yml`, then `sudo systemctl restart assistant`. Check
+   `GET /api/v1/email/status` (state `connected`) or `journalctl -u assistant -n 50`. A file with an error
+   makes the service refuse to start; the journal names the file, account and field.
+5. **Lists**: `PUT /api/v1/lists/vip`, `/muted` and `/patterns` with `{"values": [...]}` (semantics in
+   `specs/email-triage/prd.md`).
+6. **Default rules on an existing Pi** (the rules dir is not empty, so nothing is seeded):
+   `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/correo-*.yml /var/lib/assistant/rules/`
+   (the watcher loads them live, all in dry run).
+7. **Dry run workflow**: leave the rules in dry run for a few days and read `GET /api/v1/runs?rule=<id>`. The
+   daily digest stays empty while `correo-resumen-anadir` is in dry run. Switch a rule to live with
+   `dry_run: false` in its file (or `PUT /api/v1/rules/{id}` with the edited YAML);
+   `POST /api/v1/rules/{id}/toggle` changes `enabled`, not `dry_run`.
+8. **Backups and restore**: the accounts file is NOT in the encrypted backup (it holds secrets). After a restore
+   on a new SD card, recreate it from your notes and new app passwords.
+
 ## Deploying
 
 `bash deploy/deploy.sh <pi-host>` (Linux/macOS/Git Bash; `SKIP_CHECKS=1` skips lint and tests) or
@@ -48,6 +92,8 @@ idempotent: if a deploy is interrupted (for example by a reboot) just repeat it.
 whether the service is stopped or unhealthy, with the journal command and the snapshot path.
 
 ## Restore
+
+The email accounts file is not part of the backup: see "Email accounts", item 8.
 
 1. Stop the service: `sudo systemctl stop assistant`.
 2. Restore the files. From a backup, decrypt it on the PC in an empty directory:

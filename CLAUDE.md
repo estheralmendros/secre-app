@@ -6,7 +6,7 @@ Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (
 fully separate app (own user, dirs, DB, unit). Later features plug in through the rules registry.
 
 **This is a local-only personal repo:** no git remotes (`git remote -v` is empty). Never push, never create
-PRs. Specs live in `specs/core-platform/` (git-ignored):
+PRs. Specs live in `specs/core-platform/` and `specs/email-triage/` (prd..prd4 + implementation-notes; git-ignored):
 
 - `prd.md` - shared context, conventions, config, DB, bus, auth, notifier, API, CLI.
 - `prd2.md` - rules grammar, registry, engine, loader, runner, built-in actions, scheduler, backup.
@@ -35,7 +35,7 @@ Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k
 CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path>`
 (needs `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
-pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars: `backend/app/config.py`,
+pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars (incl. `ASSISTANT_EMAIL_ACCOUNTS`): `backend/app/config.py`,
 `deploy/assistant.env.example`.
 
 ## Layout
@@ -47,7 +47,7 @@ backend/app/
   config.py      Settings.from_env (ASSISTANT_*); relative paths anchored to backend/
   timeutil.py    iso_utc, parse_iso, MADRID, utcnow
   db.py          connect (WAL), ConnectionPool, transaction (BEGIN IMMEDIATE), migrate, SchemaTooNewError
-  migrations/    0001_schema.sql (numbered, applied once each)
+  migrations/    0001_schema.sql, 0002_email.sql (numbered, applied once each)
   bus.py         Event, EventBus (single consumer)
   auth.py        tokens, pairing codes, lockout, rate limiter, revoke_device; never imports app.api
   notifier.py    NtfyClient + WsHub (shared by the notify action and system alerts)
@@ -55,9 +55,10 @@ backend/app/
   backup.py      snapshot, run_backup (age-encrypted), rotate; builtin_jobs.py = backup/prune jobs
   cli.py         python -m app.cli
   rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
-  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws
+  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email
+  mail/          accounts, imap (aioimaplib seam), parse, classifier, connector, mailbox, service, store, digest, plugin (email triage)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
-deploy/          assistant.service, hardening/, assistant.env.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
+deploy/          assistant.service, hardening/, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands on PATH)
 ```
 
@@ -77,7 +78,7 @@ deploy/          assistant.service, hardening/, assistant.env.example, assistant
   takes `now` as a parameter. Never hold a cursor past the request.
 - **Never create a table named `events`** (the calendar feature owns it). Single user, many devices.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
-  Ruff: line length 110, `py311`. Runtime deps are exactly the 10 packages of `requirements.txt`
+  Ruff: line length 110, `py311`. Runtime deps are exactly the 11 packages of `requirements.txt`
   (pinned in `constraints.txt`, which also pins their closure plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`
   adds a win32-only `tzdata`; regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
@@ -89,6 +90,8 @@ deploy/          assistant.service, hardening/, assistant.env.example, assistant
   (see `rules/actions/notify.py`) and call it from `default_registry()` in `rules/registry.py` at the marked
   spot. Names match `^[a-z][a-z0-9_]*$` (triggers/actions may be dotted, e.g. `email.received`). Add pure
   unit tests next to `test_rules_registry.py`. Events from a feature enter via `EventBus.publish`.
+- Actions reach feature services via `ctx.services[<name>]` and the DB via `ctx.pool` + `ctx.db_slot`; feature
+  services are registered in `app.state.services`.
 - **Migration**: add `backend/app/migrations/000N_name.sql` (next number, never edit an applied one); it is
   applied once on startup and by `assistant-cli migrate`. Tables must not be named `events`.
 
@@ -106,6 +109,8 @@ make a rule invalid; the loader keeps the last valid version and reloads live. E
   save, `bank-netwatch`, the hardware watchdog, or anything under `/opt/bank`, `/etc/bank`, `/var/lib/bank`.
   No new firewall rules. Never run Docker on the Pi.
 - Never bind `0.0.0.0`/`[::]` (127.0.0.1 only). Never use Funnel, `tailscale serve reset` or `--https=443`.
+- Never delete mail, never EXPUNGE, never set `\Seen`, never move or label into Trash/Spam/Junk; email secrets
+  only in `/etc/assistant/email-accounts.yml`.
 - Never edit or read `D:\proyectos\bank` from here except as a read-only reference.
 
 ## Restore a backup
