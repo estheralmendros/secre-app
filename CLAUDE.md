@@ -1,9 +1,9 @@
 # CLAUDE.md
 
-Personal assistant service ("Asistente", Spanish UI/messages): a FastAPI + SQLite event bus with a YAML rules
-engine, a scheduler, ntfy/WebSocket notifications, device pairing and encrypted backups. It runs on the same
+Personal assistant service ("Asistente", Spanish UI/messages): a FastAPI + SQLite event bus, YAML rules engine,
+scheduler, ntfy/WebSocket notifications, pairing and encrypted backups. Runs on the same
 Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (:8443 API, :8444 ntfy), as a
-fully separate app (own user, dirs, DB, unit). Later features plug in through the rules registry.
+fully separate app (own user, dirs, DB, unit). Features plug in through the rules registry.
 
 **This is a local-only personal repo:** no git remotes (`git remote -v` is empty). Never push, never create
 PRs. Specs live in `specs/core-platform/` and `specs/email-triage/` (prd..prd4 + implementation-notes; git-ignored):
@@ -41,7 +41,7 @@ pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env 
 ## Layout
 
 ```
-version.txt  CHANGELOG.md  Makefile  .gitattributes (LF everywhere)  rules.example/ (example + 6 dry_run email rules, seeded into an empty rules dir)
+version.txt  CHANGELOG.md  Makefile  .gitattributes (LF everywhere)  rules.example/ (example + 6 email + 2 calendar dry_run rules, seeded into an empty rules dir)
 backend/app/
   main.py        create_app(settings, clock); lazy module attr `app` for uvicorn; lifespan wires bus, rules, scheduler
   config.py      Settings.from_env (ASSISTANT_*); relative paths anchored to backend/
@@ -55,9 +55,9 @@ backend/app/
   backup.py      snapshot, run_backup (age-encrypted), rotate; builtin_jobs.py = backup/prune jobs
   cli.py         python -m app.cli
   rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
-  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email
+  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin (email triage)
-  agenda/        config, google, oauth, model, store, service, plugin (read-only Google Calendar sync into `events`)
+  agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only Google Calendar sync into `events`, free slots, `calendar.event_starting`, `calendar.summary`)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
 deploy/          assistant.service, hardening/, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands on PATH)
@@ -120,12 +120,12 @@ On the PC (in an empty dir): `age -d -i assistant-backup.key assistant-<ts>.tar.
 `rules/`). On the Pi: `sudo systemctl stop assistant`; copy `assistant.db` over `/var/lib/assistant/assistant.db`
 (owner `assistant`, mode 600) and `rules/` into `/var/lib/assistant/`, delete `assistant.db-wal` and `-shm`;
 `sudo assistant-cli migrate`; `sudo systemctl start assistant`; `curl -fsS http://127.0.0.1:8001/api/health`.
-Details: `deploy/INSTALL.md`.
+See `deploy/INSTALL.md`.
 
 ## Testing approach
 
 Strict TDD: failing test first. Backend tests use a temp SQLite file per test with migrations applied, a
 `TestClient`, an injected `FakeClock`, and `respx` for httpx. `test_ws_real_server.py` runs a real uvicorn
 subprocess. Rules grammar/engine/conditions/templates are pure unit tests. Deploy scripts are tested by
-`deploy/tests/test_*.sh` with fake `ssh`/`systemctl`/... on PATH (no real host is touched). The
-validation checklist in `prd3.md` is run by hand on the real Pi.
+`deploy/tests/test_*.sh` with fake `ssh`/`systemctl`/... on PATH. The
+`prd3.md` validation checklist is run by hand on the Pi.

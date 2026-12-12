@@ -1,0 +1,14 @@
+# Aviso 10 minutos antes de cada reunión, con los correos recientes relacionados. Empieza en dry_run.
+id: calendario-reunion
+description: Notify 10 minutes before each meeting, with related recent emails
+enabled: true
+dry_run: true
+when:
+  calendar.event_starting:
+    minutes_before: 10
+then:
+  - notify:
+      title: "Reunión en {{ minutes_before }} min: {{ title or '(sin título)' }}"
+      body: "{{ start_local }}-{{ end_local }}{% if location %} · {{ location }}{% endif %}{% for e in related_emails %}\n✉ {{ e.from_name or e.from_addr }} — {{ e.subject }}{% endfor %}"
+      priority: high
+      tags: [calendar]

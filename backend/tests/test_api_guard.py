@@ -31,6 +31,9 @@ PROTECTED = [
     ("GET", "/api/v1/runs"),
     ("GET", "/api/v1/inbox"),
     ("GET", "/api/v1/email/status"),
+    ("GET", "/api/v1/calendar/today"),
+    ("GET", "/api/v1/calendar/free-slots"),
+    ("GET", "/api/v1/calendar/status"),
     ("GET", "/api/v1/does-not-exist"),
 ]
 IDENTITY_ONLY = [("POST", "/api/v1/auth/pair")]

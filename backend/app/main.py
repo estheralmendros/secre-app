@@ -15,6 +15,7 @@ from app import __version__, auth, db
 from app.agenda.config import load_calendar_config
 from app.agenda.service import CALENDAR_HTTP_TIMEOUT_S, CalendarService
 from app.api import auth as auth_api
+from app.api import calendar as calendar_api
 from app.api import devices as devices_api
 from app.api import email as email_api
 from app.api import events as events_api
@@ -230,6 +231,7 @@ def create_app(
     app.include_router(runs_api.router)
     app.include_router(email_api.status_router)
     app.include_router(email_api.inbox_router)
+    app.include_router(calendar_api.router)
     app.include_router(ws_api.router)
     return app
 

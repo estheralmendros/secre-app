@@ -1,0 +1,12 @@
+# Resumen de la agenda de hoy a las 7:30 (Madrid), de lunes a viernes. Empieza en dry_run:
+# cámbialo a false cuando confíes en ella.
+id: calendario-resumen-manana
+description: Morning summary of today's meetings, free slots and pending VIP mail
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "30 7 * * mon-fri"
+    timezone: Europe/Madrid
+then:
+  - calendar.summary: {}

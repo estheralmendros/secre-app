@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from app import db
-from app.agenda import store
+from app.agenda import starting, store
 from app.agenda.config import CalendarConfig
 from app.agenda.google import CalendarAuthError, CalendarError, GoogleCalendarClient
 from app.agenda.model import CalendarEvent, normalize, sync_window
@@ -229,6 +229,7 @@ class CalendarService:
         )
 
     async def tick(self, now: dt.datetime) -> None:
-        """The ``calendar:tick`` job body (prd3 adds the event-start check after the sync)."""
+        """The ``calendar:tick`` job body: the optional sync, then the event-start check (prd3 section 3)."""
         if self.sync_due(now):
             await self.sync()
+        await starting.publish_due(self, now)
