@@ -132,4 +132,25 @@ def test_similar_event_types_are_still_accepted(paired_client, type_):
 def test_reserved_prefixes_constant():
     from app.api.events import RESERVED_EVENT_PREFIXES
 
-    assert RESERVED_EVENT_PREFIXES == ("email.",)
+    assert RESERVED_EVENT_PREFIXES == ("email.", "calendar.")
+
+
+@pytest.mark.parametrize("type_", ["calendar.event_starting", "calendar.x"])
+def test_calendar_events_cannot_be_forged(paired_client, monkeypatch, type_):
+    published = []
+    monkeypatch.setattr(paired_client.app.state.bus, "publish_threadsafe", published.append)
+    r = paired_client.post("/api/v1/events", json={"type": type_})
+    assert r.status_code == 422
+    assert r.json() == {
+        "error": {
+            "code": "EVENT_TYPE_RESERVED",
+            "message": "Los eventos «calendar.*» solo los genera el asistente.",
+            "details": {"fields": {"type": "reservado"}},
+        }
+    }
+    assert published == []
+
+
+@pytest.mark.parametrize("type_", ["calendars.x", "context.calendar", "alarm.dismissed"])
+def test_calendar_lookalike_event_types_are_still_accepted(paired_client, type_):
+    assert paired_client.post("/api/v1/events", json={"type": type_}).status_code == 202

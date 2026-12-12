@@ -15,7 +15,7 @@ from tests.conftest import LOGIN, direct_headers
 
 
 def test_create_app_migrates_a_fresh_db(app, conn):
-    assert db.schema_version(conn) == 2
+    assert db.schema_version(conn) == 3
 
 
 def test_create_app_refuses_a_newer_schema_and_leaves_the_file_identical(settings):

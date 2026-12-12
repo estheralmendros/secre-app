@@ -198,3 +198,32 @@ def test_email_accounts_dataclass_default_means_disabled(tmp_path):
     s = Settings(db_path=tmp_path / "a.db", rules_dir=tmp_path / "r", tailscale_logins=("a@x.com",))
     assert s.email_accounts_path is None
     assert s.email_accounts_explicit is False
+
+
+# --- calendar file (specs/calendar/prd.md "Configuration") --------------------------------------------
+
+
+def test_calendar_config_default_path_is_not_explicit():
+    from app.config import _anchored
+
+    for e in (env(), env(ASSISTANT_CALENDAR_CONFIG=""), env(ASSISTANT_CALENDAR_CONFIG="   ")):
+        s = Settings.from_env(e)
+        assert s.calendar_config_path == _anchored(Path("/etc/assistant/calendar.yml"))
+        assert s.calendar_config_explicit is False
+    if os.name == "posix":
+        assert Settings.from_env(env()).calendar_config_path == Path("/etc/assistant/calendar.yml")
+
+
+def test_calendar_config_set_is_explicit_and_relative_is_anchored(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = Settings.from_env(env(ASSISTANT_CALENDAR_CONFIG="data/cal.yml"))
+    assert s.calendar_config_path == BACKEND_DIR / "data" / "cal.yml"
+    assert s.calendar_config_explicit is True
+    s = Settings.from_env(env(ASSISTANT_CALENDAR_CONFIG=p("/x/cal.yml")))
+    assert s.calendar_config_path == Path(p("/x/cal.yml"))
+
+
+def test_calendar_config_dataclass_default_means_disabled(tmp_path):
+    s = Settings(db_path=tmp_path / "a.db", rules_dir=tmp_path / "r", tailscale_logins=("a@x.com",))
+    assert s.calendar_config_path is None
+    assert s.calendar_config_explicit is False

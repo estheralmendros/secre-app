@@ -55,6 +55,7 @@ class JobContext:
     notifier: Notifier
     http: httpx.AsyncClient
     db_slot: Callable[[], Any] | None = None  # async context manager factory: api.deps.db_slot(app)
+    services: Mapping[str, Any] = field(default_factory=dict)  # e.g. {"calendar": CalendarService}
 
 
 @dataclass(frozen=True)

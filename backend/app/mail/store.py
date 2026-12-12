@@ -106,7 +106,7 @@ def queue_digest(conn: sqlite3.Connection, email_id: int, now: dt.datetime) -> b
 def pending_digest_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT id, from_name, from_addr, subject FROM emails "
-        "WHERE digest_at IS NOT NULL AND digested_at IS NULL ORDER BY received_at, id"
+        "WHERE digest_at IS NOT NULL AND digested_at IS NULL ORDER BY +received_at, id"
     ).fetchall()
 
 

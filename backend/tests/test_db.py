@@ -15,6 +15,9 @@ TABLES = {
     "schema_migrations",
     "emails",
     "email_sync_state",
+    "events",
+    "calendar_sync_state",
+    "calendar_notified",
 }
 
 
@@ -52,18 +55,20 @@ def test_fresh_db_gets_every_table_of_0001(conn):
     assert _tables(conn) == TABLES | ({"sqlite_sequence"} & _tables(conn))
 
 
-def test_no_table_named_events(conn):
-    assert "events" not in _tables(conn)
-    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-    assert "events" not in names
+def test_events_table_comes_from_the_calendar_migration(conn):
+    assert "events" in _tables(conn)
+    creating = [
+        path.name for _, path in db._migrations() if "CREATE TABLE events" in path.read_text(encoding="utf-8")
+    ]
+    assert creating == ["0003_calendar.sql"]
 
 
 def test_migrate_twice_applies_nothing_the_second_time(tmp_path):
     c = db.connect(tmp_path / "x.db")
-    assert db.migrate(c) == [1, 2]
+    assert db.migrate(c) == [1, 2, 3]
     assert db.migrate(c) == []
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1, 2]
-    assert db.schema_version(c) == 2
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1, 2, 3]
+    assert db.schema_version(c) == 3
     c.close()
 
 

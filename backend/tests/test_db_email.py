@@ -32,12 +32,11 @@ def insert(conn, **over):
     conn.execute(f"INSERT INTO emails ({cols}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
 
 
-def test_migration_applies_once_and_there_is_no_events_table(conn):
-    assert db.schema_version(conn) == 2
+def test_migration_applies_once(conn):
+    assert db.schema_version(conn) == 3
     assert db.migrate(conn) == []
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"emails", "email_sync_state"} <= names
-    assert "events" not in names
 
 
 def test_defaults(conn):

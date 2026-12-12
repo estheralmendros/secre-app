@@ -12,6 +12,7 @@ import httpx
 from fastapi import FastAPI
 
 from app import __version__, auth, db
+from app.agenda.config import load_calendar_config
 from app.api import auth as auth_api
 from app.api import devices as devices_api
 from app.api import email as email_api
@@ -58,11 +59,15 @@ def create_app(
     registry: Registry | None = None,
     *,
     imap_connect: imap.ImapConnect | None = None,
+    calendar_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     logging.basicConfig(level=settings.log_level)
     # Before the db and the pool: a bad accounts file refuses to start, like a bad env var.
     email_accounts = load_accounts(settings.email_accounts_path, explicit=settings.email_accounts_explicit)
+    calendar_config = load_calendar_config(
+        settings.calendar_config_path, explicit=settings.calendar_config_explicit
+    )
     try:
         # Checked before connect(), which would switch a restored copy to WAL.
         db.check_schema_file(settings.db_path)
@@ -143,6 +148,8 @@ def create_app(
     )
     app.state.settings = settings
     app.state.email_accounts = email_accounts
+    app.state.calendar_config = calendar_config
+    app.state.calendar_transport = calendar_transport  # httpx client built in prd2
     app.state.services = {}  # feature services for rule actions (ActionContext.services), e.g. "email"
     app.state.pool = db.ConnectionPool(settings.db_path, size=settings.db_pool_size)
     # Replaced at startup; set here too for apps used without their lifespan.
@@ -172,6 +179,7 @@ def create_app(
             notifier=app.state.notifier,
             http=app.state.ntfy_http,
             db_slot=lambda: db_slot(app),
+            services=app.state.services,
         )
 
     app.state.scheduler = AssistantScheduler(
