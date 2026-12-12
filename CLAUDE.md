@@ -32,7 +32,7 @@ PRs. Specs live in `specs/core-platform/` and `specs/email-triage/` (prd..prd4 +
 | `make test-pi-compat` | optional (needs docker): backend tests on Python 3.11 + SQLite 3.40 (`python:3.11-slim-bookworm`); not part of `make test` |
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout` (`bin/` on Linux).
-CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path>`
+CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | calendar-auth --client-secret <json>` (PC)
 (needs `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
 pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars (incl. `ASSISTANT_EMAIL_ACCOUNTS`): `backend/app/config.py`,
@@ -41,13 +41,13 @@ pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env 
 ## Layout
 
 ```
-version.txt  CHANGELOG.md  Makefile  .gitattributes (LF everywhere)  rules.example/ (example rule + 6 default email rules (all dry_run), seeded into an empty rules dir)
+version.txt  CHANGELOG.md  Makefile  .gitattributes (LF everywhere)  rules.example/ (example + 6 dry_run email rules, seeded into an empty rules dir)
 backend/app/
   main.py        create_app(settings, clock); lazy module attr `app` for uvicorn; lifespan wires bus, rules, scheduler
   config.py      Settings.from_env (ASSISTANT_*); relative paths anchored to backend/
   timeutil.py    iso_utc, parse_iso, MADRID, utcnow
   db.py          connect (WAL), ConnectionPool, transaction (BEGIN IMMEDIATE), migrate, SchemaTooNewError
-  migrations/    0001_schema.sql, 0002_email.sql (numbered, applied once each)
+  migrations/    0001_schema.sql .. 0003_calendar.sql (numbered, applied once each)
   bus.py         Event, EventBus (single consumer)
   auth.py        tokens, pairing codes, lockout, rate limiter, revoke_device; never imports app.api
   notifier.py    NtfyClient + WsHub (shared by the notify action and system alerts)
@@ -57,6 +57,7 @@ backend/app/
   rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
   api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin (email triage)
+  agenda/        config, google, oauth, model, store, service, plugin (read-only Google Calendar sync into `events`)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
 deploy/          assistant.service, hardening/, assistant.env.example, email-accounts.yml.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands on PATH)
@@ -76,7 +77,7 @@ deploy/          assistant.service, hardening/, assistant.env.example, email-acc
   limiter). **Every write goes through `with db.transaction(conn):`**; state checks happen inside it.
 - Domain logic is pure: all of `app/rules/` except `loader.py`, `runner.py` and `wiring.py` does no I/O and
   takes `now` as a parameter. Never hold a cursor past the request.
-- **Never create a table named `events`** (the calendar feature owns it). Single user, many devices.
+- **Never create a table named `events`** (`agenda/` owns it). Single user, many devices.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
   Ruff: line length 110, `py311`. Runtime deps are exactly the 11 packages of `requirements.txt`
   (pinned in `constraints.txt`, which also pins their closure plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`

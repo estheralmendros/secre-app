@@ -313,3 +313,54 @@ def test_cli_turns_sqlite_errors_into_a_spanish_line(cli_env, capsys, monkeypatc
     assert cli.main(["devices"]) == 1
     err = capsys.readouterr().err
     assert err.startswith("Error") and "database is locked" in err
+
+
+# --- calendar-auth ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_assistant_env(monkeypatch):
+    import os
+
+    for key in [k for k in os.environ if k.startswith("ASSISTANT_")]:
+        monkeypatch.delenv(key)
+
+
+def test_calendar_auth_runs_without_assistant_env(no_assistant_env, tmp_path, monkeypatch, capsys):
+    from app.agenda import oauth
+
+    calls = {}
+
+    def fake_run_auth(path, *, http):
+        calls["path"], calls["http"] = path, http
+        print("# bloque")
+
+    monkeypatch.setattr(oauth, "run_auth", fake_run_auth)
+    monkeypatch.setattr(cli, "_settings", lambda: pytest.fail("calendar-auth must not read settings"))
+    secret = tmp_path / "client_secret.json"
+    assert cli.main(["calendar-auth", "--client-secret", str(secret)]) == 0
+    assert calls["path"] == secret and calls["http"].is_closed
+    assert "# bloque" in capsys.readouterr().out
+
+
+def test_calendar_auth_failure_exits_1_on_stderr(no_assistant_env, tmp_path, monkeypatch, capsys):
+    from app.agenda import oauth
+
+    def fail(path, *, http):
+        raise oauth.OAuthError("Has denegado el acceso. Vuelve a ejecutar el comando para autorizarlo.")
+
+    monkeypatch.setattr(oauth, "run_auth", fail)
+    assert cli.main(["calendar-auth", "--client-secret", str(tmp_path / "x.json")]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "Has denegado el acceso. Vuelve a ejecutar el comando para autorizarlo."
+    assert captured.out == ""
+
+
+def test_calendar_auth_requires_client_secret(no_assistant_env):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["calendar-auth"])
+    assert e.value.code == 2
+
+
+def test_calendar_auth_is_in_the_module_docstring():
+    assert "calendar-auth" in cli.__doc__

@@ -1,4 +1,4 @@
-"""Command line: pair | devices | revoke | migrate | backup | lists | snapshot.
+"""Command line: pair | devices | revoke | migrate | backup | lists | snapshot | calendar-auth.
 
 ``python -m app.cli <command>``. Output is Spanish; exit 0 on success, 1 on failure, 2 on usage errors."""
 
@@ -12,9 +12,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
+import httpx
 import segno
 
 from app import auth, backup, db
+from app.agenda import oauth
 from app.config import Settings
 from app.timeutil import MADRID, parse_iso, utcnow
 
@@ -204,6 +206,16 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_calendar_auth(args: argparse.Namespace) -> int:
+    # Runs on the PC: needs no ASSISTANT_* variable, so it never calls _settings().
+    with httpx.Client(timeout=20) as http:
+        try:
+            oauth.run_auth(args.client_secret, http=http)
+        except oauth.OAuthError as e:
+            raise CliError(str(e)) from None
+    return 0
+
+
 # --- entry point ------------------------------------------------------------------------------------
 
 
@@ -234,6 +246,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     sn.add_argument("path")
     sn.set_defaults(func=cmd_snapshot)
+    ca = sub.add_parser(
+        "calendar-auth",
+        help="Autoriza el acceso de solo lectura a Google Calendar (se ejecuta en el PC)",
+    )
+    ca.add_argument(
+        "--client-secret",
+        required=True,
+        type=Path,
+        help="JSON del cliente OAuth «App de escritorio» descargado de Google Cloud",
+    )
+    ca.set_defaults(func=cmd_calendar_auth)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

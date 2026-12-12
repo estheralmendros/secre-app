@@ -285,4 +285,7 @@ def default_registry() -> Registry:
     from app.mail import plugin as mail_plugin
 
     mail_plugin.register(registry)
+    from app.agenda import plugin as agenda_plugin
+
+    agenda_plugin.register(registry)
     return registry

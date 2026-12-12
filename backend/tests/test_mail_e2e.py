@@ -64,7 +64,7 @@ def newsletter():
 
 
 def scenario(settings, clock, tmp_path, *, live):
-    """Start the app with the seven shipped rules, deliver four mails, fire both schedules.
+    """Start the app with the shipped rules, deliver four mails, fire both schedules.
 
     Returns ``(server, conn, ntfy_route)`` after everything has run (the app is stopped)."""
     path = tmp_path / "accounts.yml"

@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from app import __version__, auth, db
 from app.agenda.config import load_calendar_config
+from app.agenda.service import CALENDAR_HTTP_TIMEOUT_S, CalendarService
 from app.api import auth as auth_api
 from app.api import devices as devices_api
 from app.api import email as email_api
@@ -99,8 +100,25 @@ def create_app(
         consumer: asyncio.Task | None = None
         watcher: asyncio.Task | None = None
         email_service: EmailService | None = None
+        calendar_service: CalendarService | None = None
+        calendar_http: httpx.AsyncClient | None = None
         try:  # starts right after the first resource exists: a startup failure releases everything too
             app.state.loop = asyncio.get_running_loop()
+            # Before the first rules load, so the hook sees the startup ruleset.
+            calendar_http = httpx.AsyncClient(
+                timeout=CALENDAR_HTTP_TIMEOUT_S, transport=app.state.calendar_transport
+            )
+            calendar_service = CalendarService(
+                app.state.calendar_config,
+                pool=app.state.pool,
+                db_slot=lambda: db_slot(app),
+                bus=app.state.bus,
+                notifier=app.state.notifier,
+                clock=app.state.clock,
+                http=calendar_http,
+            )
+            app.state.services["calendar"] = calendar_service
+            app.state.ruleset_hooks.append(calendar_service.on_ruleset)
             await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
             await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
             app.state.bus.set_default_handler(app.state.runner.handle_event)
@@ -122,6 +140,10 @@ def create_app(
                 await email_service.start()  # logins happen in the watcher tasks, never here
             else:
                 logging.getLogger(__name__).info("email disabled")
+            if calendar_service.enabled:
+                await calendar_service.start()  # the first sync runs in a task: startup never waits
+            else:
+                logging.getLogger(__name__).info("calendar disabled")
             watcher = asyncio.create_task(app.state.rules.watch())
             yield
         finally:
@@ -130,11 +152,17 @@ def create_app(
                 await _cancel(watcher)
             if email_service is not None:
                 await email_service.stop()
+            if calendar_service is not None:
+                await calendar_service.stop()
+                with contextlib.suppress(ValueError):  # a second cycle must not find the old hook
+                    app.state.ruleset_hooks.remove(calendar_service.on_ruleset)
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
             if consumer is not None:
                 await _cancel(consumer)
+            if calendar_http is not None:
+                await calendar_http.aclose()
             await app.state.ntfy_http.aclose()
             app.state.pool.close()
 
@@ -149,7 +177,7 @@ def create_app(
     app.state.settings = settings
     app.state.email_accounts = email_accounts
     app.state.calendar_config = calendar_config
-    app.state.calendar_transport = calendar_transport  # httpx client built in prd2
+    app.state.calendar_transport = calendar_transport  # used by the lifespan's httpx client
     app.state.services = {}  # feature services for rule actions (ActionContext.services), e.g. "email"
     app.state.pool = db.ConnectionPool(settings.db_path, size=settings.db_pool_size)
     # Replaced at startup; set here too for apps used without their lifespan.

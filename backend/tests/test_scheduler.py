@@ -112,7 +112,8 @@ def test_catch_up_without_a_state_row_sets_it_to_now_and_fires_nothing(settings,
     asyncio.run(go())
     assert sched.bus.events == []
     assert state(conn) == dict.fromkeys(
-        ("rule:r", "builtin:backup", "builtin:prune", "email:prune"), "2026-12-09T07:10:00Z"
+        ("rule:r", "builtin:backup", "builtin:prune", "email:prune", "calendar:prune"),
+        "2026-12-09T07:10:00Z",
     )
 
 
@@ -201,6 +202,11 @@ def test_disabled_rules_have_no_job_and_cron_edits_replace_it(settings, clock, c
     asyncio.run(go())
 
 
+async def ticked(sched):
+    """Ids of the test jobs a tick ran (default_registry() also has calendar:tick)."""
+    return [j for j in await sched.tick() if j.startswith("test:")]
+
+
 def job_registry(calls):
     reg = registry_with_actions()
 
@@ -220,15 +226,15 @@ def test_interval_job_runs_after_the_clock_advances_60s_and_writes_no_rule_runs(
     async def go():
         sched.start(catch_up=False)
         try:
-            assert await sched.tick() == []
+            assert await ticked(sched) == []
             clock.advance(seconds=59)
-            assert await sched.tick() == []
+            assert await ticked(sched) == []
             clock.advance(seconds=1)
-            assert await sched.tick() == ["test:interval"]
+            assert await ticked(sched) == ["test:interval"]
             assert len(calls) == 1
-            assert await sched.tick() == []  # next one is 60 s later
+            assert await ticked(sched) == []  # next one is 60 s later
             clock.advance(seconds=60)
-            assert await sched.tick() == ["test:interval"]
+            assert await ticked(sched) == ["test:interval"]
             assert [j.id for j in sched._scheduler.get_jobs() if j.id == "test:interval"]
         finally:
             await sched.shutdown()
