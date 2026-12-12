@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime as dt
 import json
+import logging
+import sqlite3
+import time
 
 import httpx
 import pytest
@@ -12,6 +16,7 @@ import respx
 
 from app.api.deps import db_slot
 from app.bus import Event
+from app.mail import store
 from app.mail.accounts import load_accounts
 from app.mail.service import EmailService, EmailTimings
 from app.main import create_app
@@ -269,8 +274,7 @@ def test_move_timeout_leaves_row_and_next_move_uses_a_new_session(settings, cloc
     server.add_folder("Recibos")
     first, second = add_row(conn, server), add_row(conn, server)
     reg = registry_with_actions()
-    spec = reg.get_action("email.move")
-    reg._actions["email.move"] = dataclasses.replace(spec, timeout_s=0.3)
+    reg.replace_action("email.move", timeout_s=0.3)
     app = build(settings, clock, tmp_path, server, "- email.move: Recibos", registry=reg)
     server.hang_command("move")
     handle(app, event(first))
@@ -415,6 +419,77 @@ def test_archived_summary_empty_posts_nothing(settings, clock, tmp_path, conn):
     assert route.call_count == 0
 
 
+# ---- the DB write after a successful IMAP change -----------------------------------------------------
+
+
+def test_deadline_during_the_post_move_write_still_marks_the_row(
+    settings, clock, tmp_path, conn, monkeypatch
+):
+    server = FakeImapServer()
+    server.add_folder("Recibos")
+    eid = add_row(conn, server)
+    real = store.mark_archived
+
+    def slow(*args, **kwargs):
+        time.sleep(0.6)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "mark_archived", slow)
+    reg = registry_with_actions()
+    reg.replace_action("email.move", timeout_s=0.3)
+    app = build(settings, clock, tmp_path, server, "- email.move: Recibos", registry=reg)
+
+    async def go():
+        await app.state.runner.handle_event(event(eid))
+        await asyncio.sleep(1.0)  # the shielded write outlives the action deadline
+
+    asyncio.run(go())
+    assert action(only_run(conn))["error"].startswith("timeout after")
+    assert len(server.calls_named("move")) == 1
+    assert row(conn, eid)["archived_at"] is not None and row(conn, eid)["folder"] == "Recibos"
+
+
+def test_failed_post_move_write_logs_an_error_with_email_and_destination(
+    settings, clock, tmp_path, conn, monkeypatch, caplog
+):
+    server = FakeImapServer()
+    server.add_folder("Recibos")
+    eid = add_row(conn, server)
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(store, "mark_archived", boom)
+    app = build(settings, clock, tmp_path, server, "- email.move: Recibos")
+    with caplog.at_level(logging.ERROR, logger="app.mail.plugin"):
+        handle(app, event(eid))
+    assert only_run(conn)["status"] == "error"
+    assert len(server.calls_named("move")) == 1
+    assert row(conn, eid)["archived_at"] is None
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any(f"email {eid}" in m and "Recibos" in m for m in msgs), msgs
+
+
+@respx.mock
+def test_failed_digest_mark_logs_an_error_after_the_notification(
+    settings, clock, tmp_path, conn, monkeypatch, caplog
+):
+    server = FakeImapServer()
+    eid = add_row(conn, server, digest_at="2026-12-09T06:30:00Z")
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+
+    def boom(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(store, "mark_digested", boom)
+    app = schedule_rule(settings, clock, tmp_path, server, "digest.send: {}")
+    with caplog.at_level(logging.ERROR, logger="app.mail.plugin"):
+        handle(app, sched_event())
+    assert route.call_count == 1 and row(conn, eid)["digested_at"] is None
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("digest" in m and str(eid) in m for m in msgs), msgs
+
+
 # ---- dry run ---------------------------------------------------------------------------------------
 
 
@@ -452,6 +527,12 @@ def load(then):
         '- email.move: "INBOX.Junk"',
         '- email.move: "[Gmail]/Spam"',
         '- email.label: "[Gmail]/Trash"',
+        "- email.label: Spam",
+        "- email.label: trash",
+        '- email.label: "INBOX/Junk/"',
+        "- email.move: Trash/",
+        "- email.move: Spam/",
+        '- email.move: "INBOX.Trash."',
         '- email.label: "[google mail]/Important"',
         "- email.label: '\\Inbox'",
         '- email.label: ""',
@@ -491,7 +572,7 @@ def test_unknown_key_message():
 
 def test_registered_timeouts():
     reg = registry_with_actions()
-    got = {n: reg.get_action(n).timeout_s for n in reg._actions if n.startswith(("email.", "digest."))}
+    got = {n: reg.get_action(n).timeout_s for n in reg.actions if n.startswith(("email.", "digest."))}
     assert got == {
         "email.label": 60,
         "email.move": 60,

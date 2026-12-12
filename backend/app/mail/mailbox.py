@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING, TypeVar
 
 from app.mail.accounts import DEFAULT_ARCHIVE_FOLDER, EmailAccount
 from app.mail.connector import short
-from app.mail.imap import ImapAuthError, ImapConnect, ImapError, ImapNoSuchFolder, ImapSession
+from app.mail.imap import (
+    ImapAuthError,
+    ImapConnect,
+    ImapError,
+    ImapNoSuchFolder,
+    ImapProtocolError,
+    ImapSession,
+)
 
 if TYPE_CHECKING:
     from app.mail.service import EmailTimings
@@ -44,6 +51,7 @@ class MailboxClient:
         self._session: ImapSession | None = None
         self._uidvalidity: int | None = None
         self._deadline = 0.0
+        self._closed = False
         self._timer: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
 
@@ -76,6 +84,7 @@ class MailboxClient:
         return folder
 
     async def close(self) -> None:
+        self._closed = True  # a later command must not open a session nothing would close
         timer, self._timer = self._timer, None
         if timer is not None:
             timer.cancel()
@@ -109,7 +118,7 @@ class MailboxClient:
     async def _open(self) -> ImapSession:
         session = await self._connect(
             self.account,
-            connect_timeout_s=MAILBOX_CONNECT_TIMEOUT_S,  # type: ignore[call-arg]
+            connect_timeout_s=MAILBOX_CONNECT_TIMEOUT_S,
             command_timeout_s=MAILBOX_COMMAND_TIMEOUT_S,
         )
         try:
@@ -145,11 +154,16 @@ class MailboxClient:
 
     async def _command(self, email: EmailRef, op: Callable[[ImapSession], Awaitable[T]]) -> T:
         async with self._lock:
+            if self._closed:
+                raise MailboxError("mailbox client closed")
             for attempt in (1, 2):
                 reused = self._session is not None
                 try:
                     session = self._session or await self._open()
                     if self._uidvalidity != email.uidvalidity:
+                        if reused and attempt == 1:  # the session may predate a real UIDVALIDITY change
+                            self._drop()
+                            continue
                         raise MailboxError("mailbox UIDVALIDITY changed")
                     if not await session.uid_exists(email.uid):
                         raise MailboxError("message is no longer in INBOX")
@@ -162,7 +176,10 @@ class MailboxClient:
                 except ImapAuthError:
                     self._drop()
                     raise MailboxError("login failed") from None
-                except (ImapError, OSError) as exc:
+                except ImapProtocolError as exc:  # the server answered NO/BAD: the session is healthy
+                    self._touch()
+                    raise MailboxError(f"imap error: {short(exc, self.account.password)}") from None
+                except (ImapError, OSError) as exc:  # timeouts, lost link, ...: reconnect once
                     self._drop()
                     if reused and attempt == 1:
                         continue

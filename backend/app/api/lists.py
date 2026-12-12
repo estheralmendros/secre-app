@@ -33,20 +33,24 @@ def get_list(name: ListName, conn: sqlite3.Connection = Depends(get_conn)):
     return _values(conn, name)
 
 
+def _pattern_error(index: int, value: str) -> ApiError:
+    return ApiError(
+        422,
+        "VALIDATION_ERROR",
+        f"Patrón no válido en la posición {index}: «{value}»",
+        {"fields": {f"values.{index}": "expresión regular no válida"}},
+    )
+
+
 def _check_patterns(values: list[str]) -> None:
     """Every ``patterns`` value must compile with the classifier's flags (positions are request indexes)."""
     for index, value in enumerate(values):
+        if len(value) > conditions.REGEX_MAX_LEN:
+            raise _pattern_error(index, value)
         try:
-            if len(value) > conditions.REGEX_MAX_LEN:
-                raise ValueError(value)
             compile_pattern(value)
         except (regex.error, ValueError, OverflowError):
-            raise ApiError(
-                422,
-                "VALIDATION_ERROR",
-                f"Patrón no válido en la posición {index}: «{value}»",
-                {"fields": {f"values.{index}": "expresión regular no válida"}},
-            ) from None
+            raise _pattern_error(index, value) from None
 
 
 @router.put("/{name}")

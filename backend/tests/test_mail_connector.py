@@ -15,6 +15,7 @@ from app.mail import store
 from app.mail.connector import CATCHUP_MAX, AccountStatus, AccountWatcher, short
 from app.mail.imap import ImapError
 from app.mail.service import EmailTimings
+from app.timeutil import iso_utc
 from tests.conftest import FakeClock
 from tests.fake_imap import DEFAULT_PASSWORD, FakeImapServer, fake_connect, make_account
 
@@ -634,3 +635,114 @@ def test_last_connected_at_uses_the_injected_clock(env):
     run_watcher(env, scenario)
     assert env.status.last_connected_at == dt.datetime(2026, 12, 9, 7, 0, tzinfo=dt.UTC)
     assert env.status.last_error is None
+
+
+# ---- review-1 fixes ------------------------------------------------------------------------------------
+
+
+def test_the_failed_session_is_logged_out_before_the_backoff_and_auth_sleeps(env):
+    seen: list[int] = []
+
+    async def sleep(d):
+        seen.append(len(env.server.open_sessions))  # sessions still open while the watcher sleeps
+        await real_sleep(0.001)
+
+    env.server.auth_error = True
+
+    async def scenario(w):
+        await until(lambda: len(seen) >= 2)
+        env.server.auth_error = False
+        env.server.connect_error = None
+        env.server.no_idle()  # a network-class failure after a successful login
+        await until(lambda: len(seen) >= 4)
+
+    run_watcher(env, scenario, sleep=sleep)
+    assert seen[:4] == [0, 0, 0, 0]
+
+
+def test_stop_is_bounded_even_when_the_task_swallows_cancellation(env):
+    release: asyncio.Event | None = None
+
+    async def scenario(w):
+        await until(connected(env))
+        session = env.server.sessions[0]
+
+        async def stubborn_idle(timeout_s):
+            while release is None or not release.is_set():
+                try:
+                    await real_sleep(10)
+                except asyncio.CancelledError:
+                    continue  # swallows every cancellation until the test lets go
+            raise asyncio.CancelledError
+
+        session.idle = stubborn_idle
+        await real_sleep(0.3)  # the watcher is now inside the stubborn idle (or about to be)
+
+    async def main():
+        nonlocal release
+        release = asyncio.Event()
+        w = env.watcher()
+        w._stop_timeout_s = 0.2
+        w.start()
+        await scenario(w)
+        started = asyncio.get_running_loop().time()
+        try:
+            await asyncio.wait_for(w.stop(), 3.0)
+            assert asyncio.get_running_loop().time() - started < 2.0
+            assert env.status.state == "disabled"
+        finally:
+            release.set()
+            await real_sleep(0.05)
+
+    asyncio.run(main())
+
+
+def poison_scenario(env, exc):
+    env.server.add_message(message_id="<base@x>")
+    env.server.fetch_errors[2] = exc
+
+    async def scenario(w):
+        await until(connected(env))
+        env.server.deliver(message_id="<poison@x>")  # uid 2
+        env.server.deliver(message_id="<good@x>")  # uid 3
+        await until(lambda: len(env.bus.events) == 1, timeout=5.0)
+
+    return scenario
+
+
+def test_a_poison_uid_is_skipped_after_three_consecutive_failures(env, caplog):
+    caplog.set_level(logging.INFO)
+    run_watcher(env, poison_scenario(env, ValueError("boom " + DEFAULT_PASSWORD)))
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert "email skipped account=personal uid=2 error=ValueError" in errors
+    assert env.bus.events[0].data["uid"] == 3
+    assert env.sync_state() == (1, 3)
+    assert [r["uid"] for r in env.rows()] == [3]
+    assert len(env.server.calls_named("fetch")) == 4  # uid 2 three times, uid 3 once
+
+
+def test_connection_failures_never_count_as_poison(env, caplog):
+    env.server.add_message(message_id="<base@x>")
+    env.server.fetch_errors[2] = ImapError("connection lost")
+
+    async def scenario(w):
+        await until(connected(env))
+        env.server.deliver(message_id="<poison@x>")
+        await until(lambda: len(env.server.calls_named("fetch")) >= 6, timeout=5.0)
+        assert env.sync_state() == (1, 1)
+
+    run_watcher(env, scenario)
+    assert not [r for r in caplog.records if "email skipped" in r.getMessage()]
+
+
+def test_a_bad_internaldate_falls_back_to_the_clock(env):
+    env.server.add_message(message_id="<base@x>")
+
+    async def scenario(w):
+        await until(connected(env))
+        uid = env.server.deliver(message_id="<nodate@x>")
+        env.server.inbox[uid].internaldate = None
+        await until(lambda: len(env.bus.events) == 1)
+
+    run_watcher(env, scenario)
+    assert env.bus.events[0].data["received_at"] == iso_utc(env.clock())

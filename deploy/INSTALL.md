@@ -70,8 +70,13 @@ read it). Always use an app password, never the main one. With `accounts: []` em
 4. **Apply**: `sudoedit /etc/assistant/email-accounts.yml`, then `sudo systemctl restart assistant`. Check
    `GET /api/v1/email/status` (state `connected`) or `journalctl -u assistant -n 50`. A file with an error
    makes the service refuse to start; the journal names the file, account and field.
-5. **Lists**: `PUT /api/v1/lists/vip`, `/muted` and `/patterns` with `{"values": [...]}` (semantics in
-   `specs/email-triage/prd.md`).
+5. **Lists**: `PUT /api/v1/lists/vip`, `/muted` and `/patterns` with `{"values": [...]}`:
+
+   | List | Values | Matching |
+   |---|---|---|
+   | `vip` | sender addresses, e.g. `ana@example.com` | case-insensitive exact match on the sender address |
+   | `muted` | domains, e.g. `promo.example.com` (a leading `@` or `.` is ignored) | sender domain equals the domain or is a subdomain of it |
+   | `patterns` | regexes (case-insensitive search, used as written) | on `"<from_name> <<from_addr>>"` and on the subject |
 6. **Default rules on an existing Pi** (the rules dir is not empty, so nothing is seeded):
    `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/correo-*.yml /var/lib/assistant/rules/`
    (the watcher loads them live, all in dry run).

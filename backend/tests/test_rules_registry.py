@@ -69,6 +69,18 @@ def test_duplicate_names_raise():
         reg.register_action("a.b", lambda p: None, None)
 
 
+def test_actions_accessor_is_a_copy_and_replace_action_changes_one_field():
+    reg = Registry()
+    reg.register_action("a.b", lambda p: None, None, 5)
+    assert reg.actions["a.b"].timeout_s == 5
+    reg.actions.pop("a.b")  # a copy: the registry is untouched
+    assert "a.b" in reg.actions
+    reg.replace_action("a.b", timeout_s=0.3)
+    assert reg.get_action("a.b").timeout_s == 0.3 and reg.get_action("a.b").name == "a.b"
+    with pytest.raises(ValueError):
+        reg.replace_action("nope", timeout_s=1)
+
+
 @pytest.mark.parametrize("key", ["all", "any", "not", "a.b"])
 def test_reserved_condition_keys_raise(key):
     with pytest.raises(ValueError):

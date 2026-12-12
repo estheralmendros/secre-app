@@ -15,7 +15,7 @@ from app.rules.loader import RuleNotFound, RuleStore
 from app.rules.model import RuleError
 from app.rules.registry import default_registry
 from tests.conftest import LOGIN
-from tests.rules_helpers import registry_with_actions
+from tests.rules_helpers import EXAMPLE_IDS, registry_with_actions
 from tests.rules_runtime import build_app, ev, handle, rule_text
 
 COMMENTED = """\
@@ -283,18 +283,7 @@ def test_non_empty_dir_is_not_seeded_and_files_are_never_overwritten(tmp_path):
     assert (rules / "mine.yml").read_text() == "mine: overwritten"
 
 
-EXAMPLE_IDS = [
-    "correo-newsletters",
-    "correo-resumen-anadir",
-    "correo-resumen-archivados",
-    "correo-resumen-diario",
-    "correo-silenciados",
-    "correo-vip",
-    "ejemplo-buenos-dias",
-]
-
-
-def test_the_repo_example_rule_is_valid_and_seeded_by_default(tmp_path):
+def test_the_repo_example_rules_are_valid_and_seeded_by_default(tmp_path):
     store = RuleStore(tmp_path / "rules", default_registry(), Changes())
     store.start()
     assert store.current.errors == ()
@@ -450,7 +439,8 @@ def test_ruleset_hooks_run_on_the_loop_for_every_change(app, settings):
     app.state.ruleset_hooks.append(hook)
     with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}):
         app.state.rules.write_rule("a", rule_text("a", then="- notify: {title: t}"))
-        assert seen[-1][1] == 8 and len(seen) == 2  # startup load (7 seeded), then the write
+        # startup load (the seeded examples), then the write
+        assert seen[-1][1] == len(EXAMPLE_IDS) + 1 and len(seen) == 2
         assert all(
             on_main is False for on_main, _ in seen
         )  # ran on the portal's loop thread, not the caller's

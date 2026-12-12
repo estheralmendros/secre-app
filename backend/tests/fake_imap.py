@@ -6,7 +6,9 @@ recorded in ``server.calls`` as ``(command, *args)``; the password is never reco
 
 Scripted failures: ``auth_error``, ``connect_error``, ``drop_on_command(n)``, ``drop_sessions()``,
 ``no_idle()``, ``no_move()``, ``hang()`` (the live sessions go silent: no data and no error until the
-timeout the session was connected with) and ``hang_command(name)`` / ``block(name)`` for one command.
+timeout the session was connected with), ``hang_command(name)`` / ``block(name)`` for one command,
+``fail_next(name, exc)`` (the next ``name`` command raises ``exc``) and ``fetch_errors[uid] = exc`` (every
+fetch of that UID raises).
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ def make_message(
 @dataclass
 class FakeMessage:
     uid: int
-    internaldate: dt.datetime
+    internaldate: dt.datetime | None
     header: bytes
     text: bytes
     labels: set[str] = field(default_factory=set)
@@ -89,6 +91,8 @@ class FakeImapServer:
         self._drop_in: int | None = None
         self._hang_cmds: list[str] = []
         self._blocks: dict[str, asyncio.Event] = {}
+        self._fail_next: dict[str, BaseException] = {}
+        self.fetch_errors: dict[int, BaseException] = {}
 
     # ---- scripting -------------------------------------------------------------------------------
     @property
@@ -152,6 +156,10 @@ class FakeImapServer:
         """The next command called ``name`` (any session) hangs until that session's command timeout."""
         self._hang_cmds.append(name)
 
+    def fail_next(self, name: str, exc: BaseException) -> None:
+        """The next command called ``name`` (any session) raises ``exc``; the session stays usable."""
+        self._fail_next[name] = exc
+
     def block(self, name: str) -> asyncio.Event:
         """The next command called ``name`` waits until the returned event is set."""
         ev = asyncio.Event()
@@ -204,6 +212,9 @@ class FakeImapSession:
                 srv._drop_in = None
                 self.dead = True
                 raise ImapError("connection lost")
+        failure = srv._fail_next.pop(name, None)
+        if failure is not None:
+            raise failure
         gate = srv._blocks.pop(name, None)
         if gate is not None:
             await gate.wait()
@@ -245,6 +256,8 @@ class FakeImapSession:
 
     async def fetch(self, uid: int) -> RawMessage | None:
         await self._cmd("fetch", uid)  # BODY.PEEK semantics: never touches flags
+        if uid in self.server.fetch_errors:
+            raise self.server.fetch_errors[uid]
         m = self._inbox().get(uid)
         return None if m is None else RawMessage(uid, m.internaldate, m.header, m.text)
 
@@ -315,4 +328,4 @@ def fake_connect(
         server.sessions.append(session)
         return session
 
-    return connect  # type: ignore[return-value]
+    return connect

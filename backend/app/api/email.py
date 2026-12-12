@@ -18,7 +18,9 @@ inbox_router = APIRouter(prefix="/api/v1/inbox", tags=["email"])
 
 @status_router.get("/status")
 def email_status(request: Request):
-    service = request.app.state.services["email"]
+    service = request.app.state.services.get("email")
+    if service is None:  # no lifespan, or startup failed before the service was set
+        return {"enabled": False, "accounts": []}
     accounts = [
         {
             "name": s.name,

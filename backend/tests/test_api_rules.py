@@ -14,6 +14,7 @@ from app.api import rules as rules_api
 from app.bus import Event
 from app.rules.runner import insert_rule_event, insert_rule_run
 from tests.conftest import DEFAULT_NOW
+from tests.rules_helpers import EXAMPLE_IDS
 
 NTFY = "http://127.0.0.1:8002"
 YAML = {"Content-Type": "application/yaml"}
@@ -138,16 +139,11 @@ def test_sorted_by_priority_desc_then_id(paired_client):
     put(paired_client, "a", sched_rule("a", extra="priority: 5\n"))
     put(paired_client, "z", sched_rule("z", extra="priority: 9\n"))
     assert [r["id"] for r in paired_client.get("/api/v1/rules").json()["rules"]] == [
-        "correo-vip",
+        "correo-vip",  # the only shipped rule with a priority above 0
         "z",
         "a",
         "b",
-        "correo-newsletters",
-        "correo-resumen-anadir",
-        "correo-resumen-archivados",
-        "correo-resumen-diario",
-        "correo-silenciados",
-        "ejemplo-buenos-dias",
+        *(i for i in EXAMPLE_IDS if i != "correo-vip"),
     ]
 
 

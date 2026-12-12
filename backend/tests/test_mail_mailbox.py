@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from app.mail.imap import ImapNoSuchFolder
+from app.mail.imap import ImapError, ImapNoSuchFolder, ImapProtocolError
 from app.mail.mailbox import (
     MAILBOX_COMMAND_TIMEOUT_S,
     MAILBOX_CONNECT_TIMEOUT_S,
@@ -167,7 +167,8 @@ def test_missing_uid_changed_uidvalidity_and_missing_folder_errors():
         await client.close()
 
     run(main())
-    assert len(server.sessions) == 1  # the checks leave the session usable
+    # the UIDVALIDITY mismatch is re-checked once on a fresh session; the other checks keep the session
+    assert len(server.sessions) == 2
     assert server.calls_named("move") == []
 
 
@@ -325,3 +326,71 @@ def test_close_is_idempotent_and_leaves_no_tasks():
         assert others == []
 
     run(main())
+
+
+# ---- review-1 fixes ------------------------------------------------------------------------------------
+
+
+def test_a_closed_client_refuses_commands_and_opens_nothing():
+    server, client = build()
+    uid = server.add_message()
+
+    async def main():
+        await client.close()
+        with pytest.raises(MailboxError, match="^mailbox client closed$"):
+            await client.add_label(ref(server, uid), "A")
+        assert client._timer is None
+        others = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert others == []
+
+    run(main())
+    assert server.sessions == []
+
+
+def test_a_uidvalidity_mismatch_on_a_reused_session_is_rechecked_on_a_fresh_one():
+    server, client = build("imap")
+    uid = server.add_message()
+
+    async def main():
+        server.add_folder("Archive")
+        await client.move(ref(server, uid), "Archive")  # opens a session at uidvalidity 1
+        uid2 = server.add_message()
+        server.uidvalidity = 2  # a real UIDVALIDITY change the old session never saw
+        await client.move(EmailRef(2, uid2), "Archive")  # fresh session sees 2: succeeds
+        with pytest.raises(MailboxError, match="^mailbox UIDVALIDITY changed$"):
+            await client.move(EmailRef(3, uid2), "Archive")
+        await client.close()
+
+    run(main())
+    assert len(server.sessions) == 3 and server.sessions[0].closed
+
+
+def test_a_server_no_is_an_error_without_dropping_or_retrying_the_session():
+    server, client = build()
+    uid = server.add_message()
+
+    async def main():
+        await client.add_label(ref(server, uid), "A")
+        server.fail_next("store_gmail_labels", ImapProtocolError("UID STORE failed: NO [CANNOT] nope"))
+        with pytest.raises(MailboxError, match="^imap error: UID STORE failed: NO"):
+            await client.add_label(ref(server, uid), "B")
+        await client.add_label(ref(server, uid), "C")  # same healthy session
+        await client.close()
+
+    run(main())
+    assert len(server.sessions) == 1
+    assert len(server.calls_named("store_gmail_labels")) == 3
+
+
+def test_a_timeout_on_a_reused_session_still_reconnects_and_retries():
+    server, client = build()
+    uid = server.add_message()
+
+    async def main():
+        await client.add_label(ref(server, uid), "A")
+        server.fail_next("store_gmail_labels", ImapError("timeout: UID STORE"))
+        await client.add_label(ref(server, uid), "B")
+        await client.close()
+
+    run(main())
+    assert len(server.sessions) == 2 and server.inbox[uid].labels >= {"A", "B"}

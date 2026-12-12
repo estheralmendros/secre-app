@@ -75,6 +75,53 @@ def test_one_watcher_per_account_starts_and_stops_with_the_app(settings, clock, 
         assert len(server.open_sessions) == 2
     assert not server.open_sessions
     assert all(s.state == "disabled" for s in service.statuses())
+    assert all(w._task is None for w in service._watchers)  # no email-watcher-* task left behind
+    assert all(m._timer is None and not m._background for m in service._mailboxes.values())
+
+
+def test_start_and_stop_leave_no_pending_tasks(settings, clock, tmp_path):
+    server = FakeImapServer()
+    app = build(settings, clock, tmp_path, server)
+
+    # Built through the real lifespan, then stopped again on a fresh loop: stop() must leave nothing
+    # (no email-watcher-* task, no mailbox timer or background logout) behind.
+    with TestClient(app, headers={"Tailscale-User-Login": LOGIN}):
+        service = app.state.services["email"]
+        wait(lambda: all(s.state == "connected" for s in service.statuses()))
+
+    async def after():
+        await service.stop()
+        names = [t.get_name() for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert names == []
+
+    asyncio.run(after())
+
+
+def test_stop_stops_the_watchers_concurrently(settings, clock, tmp_path):
+    server = FakeImapServer()
+    app = build(settings, clock, tmp_path, server)
+    with TestClient(app, headers={"Tailscale-User-Login": LOGIN}):
+        service = app.state.services["email"]
+        wait(lambda: all(s.state == "connected" for s in service.statuses()))
+    real = [w.stop for w in service._watchers]
+
+    def slow(real_stop):
+        async def stop():
+            await asyncio.sleep(0.3)
+            await real_stop()
+
+        return stop
+
+    for w, r in zip(service._watchers, real, strict=True):
+        w.stop = slow(r)
+
+    async def timed():
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await service.stop()
+        return loop.time() - started
+
+    assert asyncio.run(timed()) < 0.55  # two watchers x 0.3 s would be 0.6 s one after another
 
 
 def test_stop_is_idempotent(settings, clock, tmp_path):

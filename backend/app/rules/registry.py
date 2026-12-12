@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -216,6 +216,17 @@ class Registry:
 
     def get_action(self, name: str) -> ActionSpec | None:
         return self._actions.get(name)
+
+    def replace_action(self, name: str, **changes: Any) -> None:
+        """Replace fields (e.g. ``timeout_s``) of an already registered action."""
+        spec = self._actions.get(name)
+        if spec is None:
+            raise ValueError(f"action {name!r} is not registered")
+        self._actions[name] = replace(spec, **changes)
+
+    @property
+    def actions(self) -> Mapping[str, ActionSpec]:
+        return dict(self._actions)
 
     @property
     def contexts(self) -> Mapping[str, ContextProvider]:

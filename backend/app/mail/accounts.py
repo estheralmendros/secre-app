@@ -20,10 +20,12 @@ log = logging.getLogger(__name__)
 Provider = Literal["gmail", "imap"]
 
 MAX_ACCOUNTS = 5
-NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 REQUIRED = ("name", "provider", "host", "user", "password")
 OPTIONAL = ("port", "archive_folder")
 DEFAULT_ARCHIVE_FOLDER = "Archive"
+FOLDER_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 _FORBIDDEN_NAMES = frozenset(
     {
@@ -64,7 +66,21 @@ def is_forbidden_folder(name: str) -> bool:
     folded = name.strip().casefold()
     if folded.startswith(_FORBIDDEN_PREFIXES):
         return True
-    return _DELIMITERS.split(folded)[-1].strip() in _FORBIDDEN_NAMES or folded in _FORBIDDEN_NAMES
+    segments = [seg.strip() for seg in _DELIMITERS.split(folded) if seg.strip()]  # "Trash/" -> ["trash"]
+    return bool(segments) and segments[-1] in _FORBIDDEN_NAMES
+
+
+def folder_problem(folder: str) -> str | None:
+    """Why ``folder`` is not a valid move/archive destination, or None."""
+    if not folder or len(folder) > FOLDER_MAX:
+        return f"a non-empty string of at most {FOLDER_MAX} characters"
+    if _CONTROL.search(folder):
+        return "no control characters"
+    if folder.strip().casefold() == "inbox":
+        return "INBOX is not a destination"
+    if is_forbidden_folder(folder):
+        return "trash and spam folders are not allowed destinations"
+    return None
 
 
 def _unreadable(path: Path) -> ValueError:
@@ -108,7 +124,7 @@ def _account(path: Path, index: int, raw: Any) -> EmailAccount:
         if key not in raw:
             raise ValueError(f"{path}: {where}: missing required key {key!r}")
     name = _string(path, where, "name", raw["name"])
-    if not NAME_RE.match(name):
+    if not NAME_RE.fullmatch(name):
         raise ValueError(f"{path}: accounts[{index}]: name must match {NAME_RE.pattern}")
     provider = raw["provider"]
     if provider not in ("gmail", "imap"):
@@ -121,13 +137,17 @@ def _account(path: Path, index: int, raw: Any) -> EmailAccount:
         raise ValueError(f"{path}: {where}: port must be an integer from 1 to 65535")
     user = _string(path, where, "user", raw["user"])
     password = _string(path, where, "password", raw["password"])
+    for key, secret in (("user", user), ("password", password)):
+        if _CONTROL.search(secret):  # never echo the value
+            raise ValueError(f"{path}: {where}: {key} must not contain control characters")
     archive = raw.get("archive_folder")
     if "archive_folder" in raw:
         if provider == "gmail":
             raise ValueError(f"{path}: {where}: archive_folder is not allowed for provider gmail")
         archive = _string(path, where, "archive_folder", archive).strip()
-        if archive.casefold() == "inbox" or is_forbidden_folder(archive):
-            raise ValueError(f"{path}: {where}: archive_folder must not be INBOX, Trash, Spam or Junk")
+        problem = folder_problem(archive)
+        if problem:
+            raise ValueError(f"{path}: {where}: archive_folder is invalid: {problem}")
     elif provider == "imap":
         archive = DEFAULT_ARCHIVE_FOLDER
     return EmailAccount(

@@ -13,7 +13,7 @@ import logging
 import re
 import socket
 import ssl
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -39,11 +39,18 @@ class ImapError(Exception):
     """Protocol/connection failure; ``str()`` is short, English, no secrets."""
 
 
+class ImapProtocolError(ImapError):
+    """The server answered a command with NO or BAD: the link itself is fine (not worth a reconnect)."""
+
+
 class ImapAuthError(ImapError):
-    """LOGIN rejected (NO/BAD on LOGIN, [AUTHENTICATIONFAILED])."""
+    """LOGIN rejected for credentials: [AUTHENTICATIONFAILED], [AUTHORIZATIONFAILED] or NO without a code.
+
+    Other refusals ([UNAVAILABLE], [LIMIT], BAD, ...) are plain ``ImapError`` (documented deviation from
+    prd2, which maps every NO/BAD on LOGIN to this class): they are transient, not a password problem."""
 
 
-class ImapNoSuchFolder(ImapError):
+class ImapNoSuchFolder(ImapProtocolError):
     """MOVE answered NO [TRYCREATE] or "doesn't exist"."""
 
 
@@ -56,7 +63,7 @@ class SelectInfo:
 @dataclass(frozen=True)
 class RawMessage:
     uid: int
-    internaldate: dt.datetime  # aware, UTC
+    internaldate: dt.datetime | None  # aware, UTC; None when the server's value is missing or unparseable
     header: bytes  # BODY.PEEK[HEADER]
     text: bytes  # BODY.PEEK[TEXT]<0.MAX_TEXT_BYTES>
 
@@ -79,7 +86,16 @@ class ImapSession(Protocol):
     async def logout(self) -> None: ...  # never raises
 
 
-ImapConnect = Callable[[EmailAccount], Awaitable[ImapSession]]
+class ImapConnect(Protocol):
+    """Opens a session (not yet logged in). The timeouts are optional; the mailbox client passes its own."""
+
+    def __call__(
+        self,
+        account: EmailAccount,
+        *,
+        connect_timeout_s: float = ...,
+        command_timeout_s: float = ...,
+    ) -> Awaitable[ImapSession]: ...
 
 
 def _text(response: Any) -> str:
@@ -96,27 +112,40 @@ def _label(label: str) -> str:
     return "\\Inbox" if label == "\\Inbox" else _quote(label)
 
 
-def _internaldate(raw: str) -> dt.datetime:
+def _internaldate(raw: str) -> dt.datetime | None:
+    """``None`` when unparseable: the caller falls back to its clock instead of failing the message."""
     m = re.fullmatch(r"\s*(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d\d):(\d\d):(\d\d) ([+-])(\d\d)(\d\d)", raw)
     if not m or m.group(2).title() not in _MONTHS:
-        raise ImapError("unparseable INTERNALDATE")
+        return None
     day, mon, year, hh, mm, ss, sign, oh, om = m.groups()
     offset = dt.timedelta(hours=int(oh), minutes=int(om)) * (1 if sign == "+" else -1)
-    local = dt.datetime(int(year), _MONTHS[mon.title()], int(day), int(hh), int(mm), int(ss), tzinfo=dt.UTC)
-    return local - offset
+    try:
+        local = dt.datetime(
+            int(year), _MONTHS[mon.title()], int(day), int(hh), int(mm), int(ss), tzinfo=dt.UTC
+        )
+        return local - offset
+    except (ValueError, OverflowError):
+        return None
 
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _LOST = [b"connection lost"]  # sentinel pushed on the IDLE queue when the transport closes
 
 
 class AioImapSession:
-    """``ImapSession`` over aioimaplib. Build it with ``connect()`` (TLS) or ``_open`` (tests)."""
+    """``ImapSession`` over aioimaplib. Build it with ``connect()`` (TLS) or ``_open`` (tests).
+
+    This class uses aioimaplib internals (``_client_task``, ``protocol.idle_queue``,
+    ``protocol.capability()``, ``protocol.search()``, ``protocol.transport``). They are tied to
+    ``aioimaplib==2.0.3`` (see ``constraints.txt``) and guarded by the loopback tests in
+    ``tests/test_mail_imap_adapter.py``: re-run them on every aioimaplib bump."""
 
     def __init__(self, client: aioimaplib.IMAP4, command_timeout_s: float) -> None:
         self._client = client
         self._timeout = command_timeout_s
         self._logged_out = False
         self._lost = False
+        self._exists: int | None = None  # EXISTS count of the last SELECT
         self.capabilities: frozenset[str] = frozenset()
 
     @classmethod
@@ -143,11 +172,15 @@ class AioImapSession:
         holder.append(session)
         try:
             await client.wait_hello_from_server()
-        except Exception as exc:
-            session._abort()
+        except BaseException as exc:
+            session._abort()  # also on cancellation: the transport must not leak
             if isinstance(exc, TimeoutError):
                 raise ImapError("timeout: connect") from None
-            raise ImapError(f"connect failed: {type(exc).__name__}: {str(exc)[:MAX_ERROR_TEXT]}") from None
+            if isinstance(exc, Exception):
+                raise ImapError(
+                    f"connect failed: {type(exc).__name__}: {str(exc)[:MAX_ERROR_TEXT]}"
+                ) from None
+            raise
         client.timeout = command_timeout_s
         session._set_keepalive()
         return session
@@ -175,6 +208,10 @@ class AioImapSession:
 
     async def _run(self, label: str, awaitable: Awaitable[Any]) -> Any:
         """Await one command under the command timeout; failures become ``ImapError``."""
+        if self._lost:
+            if hasattr(awaitable, "close"):
+                awaitable.close()  # never awaited: avoid the "coroutine was never awaited" warning
+            raise ImapError("connection lost")
         try:
             async with asyncio.timeout(self._timeout):
                 return await awaitable
@@ -190,12 +227,20 @@ class AioImapSession:
     @staticmethod
     def _ok(label: str, response: Any) -> None:
         if response.result != "OK":
-            raise ImapError(f"{label} failed: {response.result} {_text(response)}")
+            raise ImapProtocolError(f"{label} failed: {response.result} {_text(response)}")
 
     async def login(self, user: str, password: str) -> None:
+        if _CONTROL_CHARS.search(user) or _CONTROL_CHARS.search(password):
+            raise ImapAuthError("invalid characters in credentials")  # never echo the values
         response = await self._run("LOGIN", self._client.login(aioimaplib.quoted(user), password))
         if response.result != "OK":
-            raise ImapAuthError(f"login rejected: {response.result} {_text(response)}")
+            text = _text(response)
+            code = re.match(r"\s*\[([A-Za-z-]+)", text)
+            credentials = response.result == "NO" and (
+                code is None or code.group(1).upper() in ("AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED")
+            )
+            error = ImapAuthError if credentials else ImapProtocolError
+            raise error(f"login rejected: {response.result} {text}")
         await self._run("CAPABILITY", self._client.protocol.capability())
         self.capabilities = frozenset(
             c.strip().upper() for c in self._client.protocol.capabilities if c.strip()
@@ -205,6 +250,8 @@ class AioImapSession:
         response = await self._run("SELECT", self._client.select(_quote(folder)))
         self._ok("SELECT", response)
         blob = b"\n".join(bytes(line) for line in response.lines)
+        exists = re.search(rb"(?m)^\s*(\d+) EXISTS\b", blob)
+        self._exists = int(exists.group(1)) if exists else None
         validity = re.search(rb"\[UIDVALIDITY (\d+)\]", blob)
         if not validity:
             raise ImapError("SELECT failed: no UIDVALIDITY in the response")
@@ -226,7 +273,7 @@ class AioImapSession:
 
     async def max_uid(self) -> int:
         response = await self._run("UID FETCH", self._client.uid("FETCH", "*", "(UID)"))
-        if response.result == "NO":  # some servers refuse '*' on an empty mailbox
+        if response.result == "NO" and self._exists == 0:  # some servers refuse '*' on an empty mailbox
             return 0
         self._ok("UID FETCH", response)
         uids = [int(m.group(1)) for line in response.lines if (m := re.search(rb"\bUID (\d+)", bytes(line)))]
@@ -253,8 +300,6 @@ class AioImapSession:
             section = tail.group(1).decode() if tail else None
         if not found:
             return None
-        if internaldate is None:
-            raise ImapError("UID FETCH failed: no INTERNALDATE in the response")
         return RawMessage(uid, internaldate, sections.get("HEADER", b""), sections.get("TEXT", b""))
 
     async def uid_exists(self, uid: int) -> bool:
@@ -271,6 +316,7 @@ class AioImapSession:
             queue.get_nowait()
         await self._run("IDLE", self._client.idle_start(timeout=timeout_s))
         pushed = False
+        cancelled = False
         try:
             deadline = asyncio.get_running_loop().time() + timeout_s
             while not pushed:
@@ -281,13 +327,20 @@ class AioImapSession:
                     push = await self._client.wait_server_push(timeout=remaining)
                 except TimeoutError:
                     break
-                if push == _LOST:
+                if push is _LOST:
                     raise ImapError("connection lost during IDLE")
                 if push == aioimaplib.aioimaplib.STOP_WAIT_SERVER_PUSH:
                     break
                 pushed = self._is_new_mail(push)
+        except asyncio.CancelledError:
+            # Shutdown: never wait for DONE (the link may be dead). Drop the transport and re-raise.
+            cancelled = True
+            self._lost = True
+            self._abort()
+            raise
         finally:
-            await self._idle_done()
+            if not cancelled:
+                await self._idle_done()
         while not queue.empty():  # pushes that raced with DONE
             pushed = pushed or self._is_new_mail(queue.get_nowait())
         return pushed
@@ -301,6 +354,10 @@ class AioImapSession:
             return
         try:
             await self._run("IDLE DONE", self._finish_idle())
+        except asyncio.CancelledError:
+            self._lost = True
+            self._abort()
+            raise
         except ImapError:
             if not self._logged_out:
                 raise
@@ -329,7 +386,7 @@ class AioImapSession:
             text = _text(response)
             if "TRYCREATE" in text.upper() or re.search(r"does(?: not|n't) exist", text, re.IGNORECASE):
                 raise ImapNoSuchFolder(f"folder does not exist: {response.result} {text}")
-            raise ImapError(f"UID MOVE failed: {response.result} {text}")
+            raise ImapProtocolError(f"UID MOVE failed: {response.result} {text}")
 
     async def folder_attributes(self, folder: str) -> frozenset[str] | None:
         response = await self._run("LIST", self._client.list('""', _quote(folder)))
@@ -358,6 +415,12 @@ class AioImapSession:
                     await self._client.logout()
             except Exception as exc:
                 log.debug("imap logout failed: %s", type(exc).__name__)
+            finally:
+                self._abort_quietly()  # also when cancelled: the transport must not leak
+        else:
+            self._abort_quietly()
+
+    def _abort_quietly(self) -> None:
         try:
             self._abort()
         except Exception as exc:

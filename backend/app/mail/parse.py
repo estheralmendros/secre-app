@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from email.header import decode_header
 from email.message import Message
 from email.utils import getaddresses
-from html import unescape
 from html.parser import HTMLParser
 
 EXCERPT_MAX_CHARS = 300
@@ -125,7 +124,7 @@ def _html_to_text(html: str) -> str:
         parser.close()
     except Exception:
         pass
-    return unescape("".join(parser.chunks))
+    return "".join(parser.chunks)  # convert_charrefs=True already decoded the entities (once)
 
 
 def _part_text(part: Message) -> str:

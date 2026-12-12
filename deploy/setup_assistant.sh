@@ -105,7 +105,10 @@ for d in /var/lib/assistant /var/lib/assistant/rules; do
   [ -d "$R$d" ] || act "$d"
   install -d -o assistant -g assistant -m 700 "$R$d"
 done
-[ -d "$R/etc/assistant" ] || act "/etc/assistant"
+# 0.1.x created it root:root 700; the email feature needs root:assistant 750 (the service reads accounts there).
+if [ ! -d "$R/etc/assistant" ] || [ "$(stat -c '%U:%G %a' "$R/etc/assistant")" != "root:assistant 750" ]; then
+  act "/etc/assistant -> root:assistant 750"
+fi
 install -d -o root -g assistant -m 750 "$R/etc/assistant"
 end_step
 

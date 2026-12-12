@@ -44,6 +44,12 @@ def test_status_when_disabled(paired_client):
     assert r.status_code == 200 and r.json() == {"enabled": False, "accounts": []}
 
 
+def test_status_without_an_email_service_is_disabled_not_a_500(paired_client):
+    paired_client.app.state.services.pop("email", None)
+    r = paired_client.get("/api/v1/email/status")
+    assert r.status_code == 200 and r.json() == {"enabled": False, "accounts": []}
+
+
 def test_status_shows_no_secret(settings, clock, tmp_path):
     server = FakeImapServer()
     server.auth_error = True

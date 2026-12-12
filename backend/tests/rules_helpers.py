@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 
 from app.bus import Event
 from app.rules.model import Rule, parse_rule
@@ -11,6 +12,10 @@ from app.timeutil import MADRID
 
 UTC = dt.UTC
 REG = default_registry()
+EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "rules.example"
+EXAMPLE_IDS = sorted(
+    p.stem for p in EXAMPLES_DIR.glob("*.yml")
+)  # the shipped rules, seeded into an empty dir
 
 
 def event(type_: str = "email.received", **data) -> Event:

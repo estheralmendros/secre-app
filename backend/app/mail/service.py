@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager as AsyncContextManager
@@ -80,7 +81,6 @@ class EmailService:
             w.start()
 
     async def stop(self) -> None:
-        for w in self._watchers:
-            await w.stop()
+        await asyncio.gather(*(w.stop() for w in self._watchers))  # a dead link costs one wait, not N
         for m in self._mailboxes.values():
             await m.close()

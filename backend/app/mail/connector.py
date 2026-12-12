@@ -19,7 +19,7 @@ from app.bus import BusFull, Event, EventBus
 from app.mail import store
 from app.mail.accounts import EmailAccount
 from app.mail.classifier import classify
-from app.mail.imap import ImapAuthError, ImapConnect, ImapError, ImapSession
+from app.mail.imap import ImapAuthError, ImapConnect, ImapError, ImapProtocolError, ImapSession
 from app.mail.parse import parse_message
 from app.notifier import Notifier
 from app.timeutil import iso_utc
@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 FOLDER = "INBOX"
 CATCHUP_MAX = 200
 MAX_ERROR_CHARS = 200
+POISON_MAX_FAILURES = 3  # consecutive failures of one UID before it is skipped
+STOP_TIMEOUT_S = 15.0
 
 State = Literal["connecting", "connected", "error", "disabled"]
 
@@ -88,6 +90,8 @@ class AccountWatcher:
         self._sleep = sleep
         self._task: asyncio.Task | None = None
         self._uidvalidity: int | None = None
+        self._stop_timeout_s = STOP_TIMEOUT_S
+        self._poison: tuple[int, int] = (0, 0)  # (uid, consecutive failures)
         # Outage bookkeeping (reset by a successful connect).
         self._outage_open = False
         self._disconnect_logged = False
@@ -101,9 +105,16 @@ class AccountWatcher:
     async def stop(self) -> None:
         task, self._task = self._task, None
         if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            # Bounded: a task that swallowed the first cancellation is cancelled once more, then abandoned.
+            for _attempt in (1, 2):
+                task.cancel()
+                await asyncio.wait({task}, timeout=self._stop_timeout_s)
+                if task.done():
+                    break
+            else:
+                log.warning("email watcher did not stop account=%s", self.account.name)
+            if task.done() and not task.cancelled():
+                task.exception()  # retrieve it: nobody else will
         self.status.state = "disabled"
 
     # ---- helpers ---------------------------------------------------------------------------------
@@ -153,27 +164,33 @@ class AccountWatcher:
                         await session.idle(t.idle_refresh_s)
                         await self._sync(session, None)
                 except ImapAuthError as exc:
+                    await self._release(session)  # no half-open session during the long sleep
+                    session = None
                     await self._failed(exc, auth=True)
                     await self._sleep(t.auth_retry_s)
                 except (ImapError, OSError, TimeoutError, ssl.SSLError) as exc:
+                    await self._release(session)
+                    session = None
                     await self._failed(exc)
                     await self._sleep(min(backoff, max(0.0, self.time_until_alert())))
                     backoff = min(backoff * 2, t.backoff_max_s)
                 except Exception as exc:
+                    await self._release(session)
+                    session = None
                     log.exception("email watcher error account=%s", self.account.name)
                     await self._failed(exc, unexpected=True)
                     await self._sleep(min(backoff, max(0.0, self.time_until_alert())))
                     backoff = min(backoff * 2, t.backoff_max_s)
                 finally:
-                    if session is not None:
-                        await self._logout(session)
+                    await self._release(session)
         finally:
             self.status.state = "disabled"
 
     @staticmethod
-    async def _logout(session: ImapSession) -> None:
-        with contextlib.suppress(Exception):
-            await session.logout()
+    async def _release(session: ImapSession | None) -> None:
+        if session is not None:
+            with contextlib.suppress(Exception):
+                await session.logout()
 
     def _connected(self) -> None:
         st = self.status
@@ -254,7 +271,25 @@ class AccountWatcher:
             await self._db(self._set_state, uidvalidity, max(skipped))
             log.warning("email catch-up skipped %d older messages account=%s", len(skipped), name)
         for uid in uids:
-            await self._ingest(session, uidvalidity, uid)
+            try:
+                await self._ingest(session, uidvalidity, uid)
+            except Exception as exc:
+                # Connection-level failures say nothing about this message; anything else repeating
+                # on the same UID is a poison message that must not block the account for good.
+                if isinstance(exc, ImapError) and not isinstance(exc, ImapProtocolError):
+                    raise
+                if isinstance(exc, OSError | TimeoutError):
+                    raise
+                failed_uid, count = self._poison
+                count = count + 1 if failed_uid == uid else 1
+                self._poison = (uid, count)
+                if count < POISON_MAX_FAILURES:
+                    raise
+                await self._db(self._set_state, uidvalidity, uid)
+                self._poison = (0, 0)
+                log.error("email skipped account=%s uid=%d error=%s", name, uid, type(exc).__name__)
+            else:
+                self._poison = (0, 0)
 
     # ---- ingest ----------------------------------------------------------------------------------
     def _store(
@@ -274,7 +309,7 @@ class AccountWatcher:
         if raw is None:  # expunged meanwhile
             await self._db(self._set_state, uidvalidity, uid)
             return
-        msg = await asyncio.to_thread(parse_message, raw.header, raw.text, raw.internaldate)
+        msg = await asyncio.to_thread(parse_message, raw.header, raw.text, raw.internaldate or self._clock())
         lists = await self._db(store.load_triage_lists)
 
         def on_problem(pattern: str, problem: str) -> None:

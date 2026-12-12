@@ -74,6 +74,7 @@ def scenario(settings, clock, tmp_path, *, live):
     for f in EXAMPLES.glob("*.yml"):
         text = f.read_text(encoding="utf-8")
         if live:
+            assert text.count("dry_run: true") == 1, f.name
             text = text.replace("dry_run: true", "dry_run: false")
         (s.rules_dir / f.name).write_text(text, encoding="utf-8")
     server = FakeImapServer()
@@ -137,12 +138,17 @@ def test_live_rules_notify_queue_label_archive_and_summarise(settings, clock, tm
         assert by_subject["Reunion"]["digest_at"] is None
         assert json.loads(by_subject["Ofertas"]["labels"]) == ["Newsletters"]
         assert by_subject["Gana"]["archived_at"] and by_subject["Ofertas"]["archived_at"] is None
-        names = [c[0] for c in server.calls]
-        assert names.count("store_gmail_labels") == 2  # the label, then removing \Inbox
-        assert all(
-            conn.execute("SELECT status FROM rule_runs WHERE rule=? ", (r,)).fetchone()["status"] == "ok"
-            for r in ("correo-vip", "correo-resumen-diario", "correo-resumen-archivados")
+        # exact calls (name, uid, add, remove), any order: label the newsletter, remove \\Inbox for muted
+        store = [c for c in server.calls if c[0] == "store_gmail_labels"]
+        assert sorted(store) == sorted(
+            [
+                ("store_gmail_labels", by_subject["Ofertas"]["uid"], ("Newsletters",), ()),
+                ("store_gmail_labels", by_subject["Gana"]["uid"], (), ("\\Inbox",)),
+            ]
         )
+        for rule in ("correo-vip", "correo-resumen-diario", "correo-resumen-archivados"):
+            assert "ok" in run_status(conn, rule), rule
+        assert not [r for r in conn.execute("SELECT rule FROM rule_runs WHERE status='error'")]
     finally:
         conn.close()
 

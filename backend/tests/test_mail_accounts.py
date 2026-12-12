@@ -115,6 +115,11 @@ def test_missing_file_none_path_and_empty_list_disable_email(tmp_path, caplog):
         (account_text(archive_folder="Trash"), "(a): archive_folder"),
         (account_text(archive_folder="INBOX.Junk"), "(a): archive_folder"),
         (account_text(archive_folder="''"), "(a): archive_folder"),
+        (account_text(archive_folder="Trash/"), "(a): archive_folder"),
+        (account_text(archive_folder='"Arch\\x07ive"'), "(a): archive_folder"),
+        (account_text(archive_folder='"Arch\\nive"'), "(a): archive_folder"),
+        (account_text(archive_folder="A" * 201), "(a): archive_folder"),
+        (account_text(name='"a\\n"'), "accounts[0]: name"),
         ("accounts: nope\n", "accounts must be a list"),
         ("accounts:\n  a: 1\n", "accounts must be a list"),
         ("accounts: [1]\n", "accounts[0]"),
@@ -133,6 +138,18 @@ def test_invalid_files_raise_value_error_naming_file_account_and_field(tmp_path,
     assert str(path) in str(exc.value)
     assert needle in str(exc.value)
     assert SECRET not in str(exc.value)
+
+
+@pytest.mark.parametrize("key", ["user", "password"])
+@pytest.mark.parametrize("bad", ["\\r", "\\n", "\\x00", "\\x1f", "\\x7f"])
+def test_control_characters_in_user_or_password_are_refused_without_echoing_them(tmp_path, key, bad):
+    text = account_text(**{key: f'"zq9-hidden{bad}tail"'})
+    with pytest.raises(ValueError) as exc:
+        load_accounts(write(tmp_path, text))
+    msg = str(exc.value)
+    assert f"(a): {key}" in msg and "control characters" in msg
+    assert "zq9-hidden" not in msg and "tail" not in msg
+    assert exc.value.__cause__ is None
 
 
 def test_missing_required_key_names_the_key(tmp_path):
@@ -195,6 +212,13 @@ def test_non_utf8_file_is_a_value_error(tmp_path):
         ("Junk", True),
         ("INBOX.Junk", True),
         ("INBOX/Trash", True),
+        ("Trash/", True),
+        ("Spam/", True),
+        ("INBOX.Trash.", True),
+        (" Junk / ", True),
+        ("INBOX.Trash..", True),
+        ("Archive/", False),
+        ("/", False),
         ("Spam", True),
         ("Correo no deseado", True),
         ("Bulk Mail", True),

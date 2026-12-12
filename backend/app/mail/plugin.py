@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 
 from app import builtin_jobs, db
 from app.mail import digest, store
-from app.mail.accounts import is_forbidden_folder
+from app.mail.accounts import folder_problem, is_forbidden_folder
 from app.mail.digest import DigestItem
 from app.mail.mailbox import EmailRef, MailboxClient, MailboxError
 from app.rules.actions import ActionError
@@ -25,7 +25,6 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 LABEL_MAX = 100
-FOLDER_MAX = 200
 SUMMARY_DAYS = 7
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _SYSTEM_LABEL_PREFIXES = ("[gmail]/", "[google mail]/")
@@ -47,18 +46,8 @@ def label_problem(label: str) -> str | None:
         return "system labels (starting with a backslash) cannot be set"
     if label.casefold().startswith(_SYSTEM_LABEL_PREFIXES):
         return "Gmail system labels cannot be set"
-    return None
-
-
-def folder_problem(folder: str) -> str | None:
-    if not folder or len(folder) > FOLDER_MAX:
-        return f"a non-empty string of at most {FOLDER_MAX} characters"
-    if _CONTROL.search(folder):
-        return "no control characters"
-    if folder.strip().casefold() == "inbox":
-        return "INBOX is not a destination"
-    if is_forbidden_folder(folder):
-        return "trash and spam folders are not allowed destinations"
+    if is_forbidden_folder(label):
+        return "trash and spam labels are not allowed"
     return None
 
 
@@ -102,6 +91,22 @@ async def _db(ctx: ActionContext, fn: Callable[[Any], T], *, write: bool = False
     slot = ctx.db_slot() if ctx.db_slot is not None else contextlib.nullcontext()
     async with slot:
         return await asyncio.to_thread(run)
+
+
+async def _persist_after_imap(ctx: ActionContext, fn: Callable[[Any], Any], what: str) -> None:
+    """The DB write that records an IMAP change already made.
+
+    Shielded: an action deadline (or any cancellation) while waiting must not abandon the write and leave
+    the row looking untouched. A failure is logged at ERROR (the operator can reconcile by hand) and
+    re-raised so the run is recorded as an error."""
+    task = asyncio.ensure_future(_db(ctx, fn, write=True))
+
+    def report(done: asyncio.Future) -> None:
+        if not done.cancelled() and done.exception() is not None:
+            log.error("email %s: IMAP change done but the DB write failed", what, exc_info=done.exception())
+
+    task.add_done_callback(report)
+    await asyncio.shield(task)
 
 
 async def _email_row(ctx: ActionContext) -> Mapping[str, Any]:
@@ -158,7 +163,11 @@ async def move_execute(params: str, ctx: ActionContext) -> Mapping[str, Any]:
     if row["archived_at"] is not None:
         return {"email_id": row["id"], "folder": row["folder"], "skipped": "already archived"}
     await _mailbox_call(mailbox.move(_ref(row), params))
-    await _db(ctx, lambda conn: store.mark_archived(conn, row["id"], ctx.now, params), write=True)
+    await _persist_after_imap(
+        ctx,
+        lambda conn: store.mark_archived(conn, row["id"], ctx.now, params),
+        f"{row['id']} moved to {params!r}",
+    )
     return {"email_id": row["id"], "folder": params}
 
 
@@ -168,7 +177,11 @@ async def archive_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapp
     if row["archived_at"] is not None:
         return {"email_id": row["id"], "folder": row["folder"], "skipped": "already archived"}
     folder = await _mailbox_call(mailbox.archive(_ref(row)))
-    await _db(ctx, lambda conn: store.mark_archived(conn, row["id"], ctx.now, folder), write=True)
+    await _persist_after_imap(
+        ctx,
+        lambda conn: store.mark_archived(conn, row["id"], ctx.now, folder),
+        f"{row['id']} archived to {folder!r}",
+    )
     return {"email_id": row["id"], "folder": folder}
 
 
@@ -189,7 +202,11 @@ async def digest_send_execute(params: Mapping[str, Any], ctx: ActionContext) -> 
     title, body = digest.format_digest(_items(rows))
     await ctx.notifier.notify(title, body, "default", ["incoming_envelope"], None, rule=ctx.rule.id)
     ids = [r["id"] for r in rows]
-    await _db(ctx, lambda conn: store.mark_digested(conn, ids, ctx.now), write=True)
+    await _persist_after_imap(
+        ctx,
+        lambda conn: store.mark_digested(conn, ids, ctx.now),
+        f"digest {ids} sent (notification delivered, rows not marked)",
+    )
     return {"count": len(rows), "sent": True}
 
 

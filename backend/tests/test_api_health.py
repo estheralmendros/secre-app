@@ -3,6 +3,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 from app import __version__
+from tests.rules_helpers import EXAMPLE_IDS
 
 
 def test_health_is_public_and_reports_state(client):
@@ -13,7 +14,7 @@ def test_health_is_public_and_reports_state(client):
         "version": __version__,
         "db": True,
         "scheduler": True,
-        "rules": {"loaded": 7, "invalid": 0},  # the seeded example rules
+        "rules": {"loaded": len(EXAMPLE_IDS), "invalid": 0},  # the seeded example rules
     }
 
 

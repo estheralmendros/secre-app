@@ -15,7 +15,8 @@ CALLS="$WORK/calls"
 mkdir -p "$FAKEBIN"
 export CALLS STATE R
 REAL_PY="$(command -v python || command -v python3)"
-export REAL_PY
+REAL_CHMOD="$(command -v chmod)"   # resolved before any PATH change; the recording fake below execs it
+export REAL_PY REAL_CHMOD
 
 fake() {   # fake <name> <body>: records "<name> <args>" in $CALLS, then runs the body
   printf '#!/usr/bin/env bash\necho "%s $*" >> "$CALLS"\n%s\n' "$1" "$2" > "$FAKEBIN/$1"
@@ -65,6 +66,7 @@ fake visudo '[ "${FAKE_VISUDO:-ok}" = ok ]'
 printf '#!/usr/bin/env bash\necho "install $*" >> "$CALLS"\nargs=()\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; *) args+=("$1"); shift ;; esac; done\nexec /usr/bin/install "${args[@]}"\n' > "$FAKEBIN/install"
 chmod +x "$FAKEBIN/install"
 fake chown 'exit 0'
+fake chmod 'exec "$REAL_CHMOD" "$@"'
 fake ln 'exit 0'
 # sudo -u <user> python3 -m venv <dir>: create a fake venv
 fake sudo 'if [ "$1" = -u ] && [ "$3" = python3 ]; then mkdir -p "$6/bin"; echo "#!/bin/sh" > "$6/bin/python"; chmod +x "$6/bin/python"; fi'
@@ -74,7 +76,9 @@ quiet ss '[ -e "$STATE/ntfy_running" ] || exit 0
 if [ -n "${FAKE_NTFY_PUBLIC:-}" ]; then echo "LISTEN 0 100 0.0.0.0:8002 0.0.0.0:*"; else echo "LISTEN 0 100 127.0.0.1:8002 0.0.0.0:*"; fi'
 quiet findmnt 'echo "$MNT"'
 quiet systemd-escape 'echo "mnt-backup.mount"'
-quiet stat 'p="$3"; if [ "${p#"$R"}" = /var/lib/assistant ] || [ -n "${FAKE_SAME_FS:-}" ]; then echo 1; else echo 2; fi'
+# stat -c '%U:%G %a' <path> reports the owner/mode of /etc/assistant ($FAKE_ETC_STAT); stat -c %d <path> the device.
+quiet stat 'if [ "$2" = "%U:%G %a" ]; then echo "${FAKE_ETC_STAT:-root:assistant 750}"; exit 0; fi
+p="$3"; if [ "${p#"$R"}" = /var/lib/assistant ] || [ -n "${FAKE_SAME_FS:-}" ]; then echo 1; else echo 2; fi'
 
 TS_JSON='{"BackendState":"Running","Self":{"DNSName":"pi.tail1234.ts.net.","UserID":42},"User":{"42":{"LoginName":"esther@example.com"}}}'
 TS_TAGGED='{"BackendState":"Running","Self":{"DNSName":"pi.tail1234.ts.net.","UserID":7,"Tags":["tag:server"]},"User":{"7":{"LoginName":"tagged-devices"}}}'
@@ -91,7 +95,7 @@ reset_env() {
   : > "$CALLS"
   printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_CODENAME=bookworm\nID=debian\n' > "$R/etc/os-release"
   printf '%s' "$TS_JSON" > "$STATE/ts.json"
-  unset FAKE_PYVER FAKE_VISUDO FAKE_NTFY_PUBLIC FAKE_SAME_FS ASSISTANT_LOGINS SUDO_USER
+  unset FAKE_PYVER FAKE_VISUDO FAKE_NTFY_PUBLIC FAKE_SAME_FS FAKE_ETC_STAT ASSISTANT_LOGINS SUDO_USER
   export DEPLOY_USER=pi MNT="$WORK/mnt"
 }
 run() {   # run: stdout+stderr in $OUT, exit code in $RC
@@ -214,10 +218,20 @@ before="$(md5sum < "$R/etc/assistant/email-accounts.yml")"
 run
 check '[ "$RC" = 0 ]' && check '[ "$before" = "$(md5sum < "$R/etc/assistant/email-accounts.yml")" ]' &&
 check 'called "chown root:assistant $R/etc/assistant/email-accounts.yml"' &&
+check 'called "chmod 640 $R/etc/assistant/email-accounts.yml"' &&
 check '! grep -q "email-accounts.yml.example" "$CALLS"' &&
 check '! grep -q "created from the example" <<<"$OUT"' &&
 check '! grep -qi "password:\|S3cr3t" <<<"$OUT"' &&
 check 'awk "/^==> 4\\/9/{f=1;next} /^==> 5\\/9/{f=0} f" <<<"$OUT" | grep -qx "ok (already done)"' && done_t
+
+t "an existing /etc/assistant with another owner/mode (0.1.x: root:root 700) is reported and fixed, only that path"
+run
+export FAKE_ETC_STAT="root:root 700"
+: > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check 'grep -qxF "  + /etc/assistant -> root:assistant 750" <<<"$OUT"' &&
+check 'grep -qx "install -d -o root -g assistant -m 750 $R/etc/assistant" "$CALLS"' &&
+{ unset FAKE_ETC_STAT; run; check '! grep -qF "/etc/assistant -> " <<<"$OUT"'; } && done_t
 
 t "existing env values are kept; ASSISTANT_LOGINS is used when given"
 mkdir -p "$R/etc/assistant"

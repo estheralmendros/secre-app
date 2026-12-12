@@ -146,3 +146,11 @@ def test_raw_8bit_headers_become_valid_text():
     assert m.headers["list_id"] == "Caf� <cafe.example.com>"
     for value in (m.subject, m.from_name, *(v for v in m.headers.values() if v)):
         value.encode("utf-8")  # no surrogates: SQLite and JSON can store it
+
+
+def test_html_entities_are_decoded_exactly_once():
+    header = (
+        b"From: a@b.com\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+    )
+    m = parse_message(header, b"<p>&amp;lt;b&amp;gt; y &amp;amp; z</p>", WHEN)
+    assert m.excerpt == "&lt;b&gt; y &amp; z"

@@ -18,6 +18,7 @@ from app.mail.imap import (
     ImapAuthError,
     ImapError,
     ImapNoSuchFolder,
+    ImapProtocolError,
     RawMessage,
     SelectInfo,
 )
@@ -36,6 +37,7 @@ class Responder:
         self.hang_on: tuple[str, ...] = ()
         self.idle_push: bytes | None = None
         self.drop_in_idle = False
+        self.silent_done = False  # never answers DONE: a dead link after IDLE started
         self.server: asyncio.Server | None = None
         self.port = 0
 
@@ -73,6 +75,8 @@ class Responder:
                 text = line.decode().rstrip("\r\n")
                 if idle_tag and text == "DONE":
                     self.commands.append("DONE")
+                    if self.silent_done:
+                        continue
                     writer.write(f"{idle_tag} OK idle done\r\n".encode())
                     idle_tag = None
                     continue
@@ -364,12 +368,193 @@ def test_connection_refused_is_an_imap_error():
 
 
 def test_password_never_reaches_the_logs(caplog):
+    # A password with a quote and a backslash is not masked by aioimaplib's own scrubbing: this test
+    # depends on the aioimaplib logger pin (WARNING) in imap.py.
+    tricky = 'pa"ss\\w'
     assert logging.getLogger("aioimaplib").level == logging.WARNING
     caplog.set_level(logging.DEBUG)
 
+    async def main():
+        srv = Responder()
+        await srv.start()
+        try:
+            s = await AioImapSession._open(
+                EmailAccount("t", "gmail", "127.0.0.1", "me@x.com", tricky, port=srv.port), ssl_context=None
+            )
+            try:
+                await s.login("me@x.com", tricky)
+                await s.select("INBOX")
+            finally:
+                await s.logout()
+        finally:
+            await srv.stop()
+        assert any(c.startswith("LOGIN") for c in srv.commands)
+
+    asyncio.run(main())
+    assert tricky not in caplog.text and "s3cret" not in caplog.text
+    assert imap.CONNECT_TIMEOUT_S == 30 and imap.COMMAND_TIMEOUT_S == 60
+
+
+def test_cancelling_idle_on_a_dead_link_raises_cancelled_error_promptly():
+    """DONE is never answered (no FIN): cancel() must not turn into ImapError nor wait for DONE."""
+
+    def setup(srv):
+        srv.silent_done = True
+
     async def script(s, srv):
         await s.select("INBOX")
+        task = asyncio.create_task(s.idle(30.0))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2.0)  # command timeout is 5 s: it must not wait for DONE
+        assert loop.time() - started < 1.0
+        assert s._lost
+
+    run_session(script, setup=setup, command_timeout_s=5.0)
+
+
+def test_cancelling_idle_aborts_the_transport():
+    async def script(s, srv):
+        await s.select("INBOX")
+        task = asyncio.create_task(s.idle(30.0))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert s._client.protocol.transport is None or s._client.protocol.transport.is_closing()
 
     run_session(script)
-    assert PASSWORD not in caplog.text
-    assert imap.CONNECT_TIMEOUT_S == 30 and imap.COMMAND_TIMEOUT_S == 60
+
+
+def _login_reply(text: bytes):
+    def setup(srv):
+        srv.replies["LOGIN"] = b"{tag} " + text + b"\r\n"
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    ("reply", "auth"),
+    [
+        (b"NO [AUTHENTICATIONFAILED] Invalid credentials", True),
+        (b"NO [AUTHORIZATIONFAILED] nope", True),
+        (b"NO Invalid credentials", True),
+        (b"NO [UNAVAILABLE] try later", False),
+        (b"NO [LIMIT] too many connections", False),
+        (b"BAD command unknown", False),
+    ],
+)
+def test_login_errors_are_auth_errors_only_for_credential_rejections(reply, auth):
+    async def main():
+        srv = Responder()
+        _login_reply(reply)(srv)
+        await srv.start()
+        s = await AioImapSession._open(account(srv.port), ssl_context=None)
+        try:
+            with pytest.raises(ImapError) as exc:
+                await s.login("me@x.com", PASSWORD)
+            assert isinstance(exc.value, ImapAuthError) is auth
+            assert PASSWORD not in str(exc.value)
+        finally:
+            await s.logout()
+            await srv.stop()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("bad", ["a\r\nb", "a\nb", "a\x00b", "a\x7fb"])
+@pytest.mark.parametrize("field", ["user", "password"])
+def test_login_rejects_control_characters_without_sending_anything(field, bad):
+    async def script(s, srv):
+        args = {"user": "me@x.com", "password": PASSWORD}
+        args[field] = bad
+        before = len(srv.commands)
+        with pytest.raises(ImapAuthError) as exc:
+            await s.login(args["user"], args["password"])
+        assert str(exc.value) == "invalid characters in credentials"
+        assert len(srv.commands) == before
+
+    async def main():
+        srv = Responder()
+        await srv.start()
+        s = await AioImapSession._open(account(srv.port), ssl_context=None)
+        try:
+            await script(s, srv)
+        finally:
+            await s.logout()
+            await srv.stop()
+
+    asyncio.run(main())
+
+
+def test_max_uid_no_answer_is_empty_only_when_select_reported_zero_exists():
+    def empty(srv):
+        srv.replies["SELECT"] = b"* 0 EXISTS\r\n* OK [UIDVALIDITY 5] ok\r\n{tag} OK [READ-WRITE] done\r\n"
+        srv.replies["UID FETCH * (UID)"] = b"{tag} NO nothing to fetch\r\n"
+
+    def busy(srv):
+        srv.replies["UID FETCH * (UID)"] = b"{tag} NO [UNAVAILABLE] try later\r\n"
+
+    async def zero(s, srv):
+        await s.select("INBOX")
+        return await s.max_uid()
+
+    async def raises(s, srv):
+        await s.select("INBOX")  # default SELECT: 3 EXISTS
+        with pytest.raises(ImapError):
+            await s.max_uid()
+
+    assert run_session(zero, setup=empty) == 0
+    run_session(raises, setup=busy)
+
+
+def test_server_no_and_bad_are_protocol_errors_but_timeouts_are_not():
+    def setup(srv):
+        srv.replies["UID STORE"] = b"{tag} NO [CANNOT] nope\r\n"
+        srv.replies["UID SEARCH"] = b"{tag} BAD syntax\r\n"
+        srv.hang_on = ("LIST",)
+
+    async def script(s, srv):
+        await s.select("INBOX")
+        with pytest.raises(ImapProtocolError):
+            await s.store_gmail_labels(1, add=["A"])
+        with pytest.raises(ImapProtocolError):
+            await s.uid_search_from(1)
+        with pytest.raises(ImapError) as exc:
+            await s.folder_attributes("X")
+        assert not isinstance(exc.value, ImapProtocolError)
+        assert issubclass(ImapNoSuchFolder, ImapProtocolError)
+
+    run_session(script, setup=setup, command_timeout_s=0.3)
+
+
+@pytest.mark.parametrize("stamp", [b'INTERNALDATE "garbage"', b""])
+def test_a_bad_or_missing_internaldate_gives_none(stamp):
+    def setup(srv):
+        srv.replies["UID FETCH 12"] = (
+            b"* 5 FETCH (UID 12 %s BODY[HEADER] {%d}\r\n%s BODY[TEXT]<0> {%d}\r\n%s)\r\n{tag} OK done\r\n"
+            % (stamp, len(HEADER), HEADER, len(TEXT), TEXT)
+        )
+
+    async def script(s, srv):
+        await s.select("INBOX")
+        return await s.fetch(12)
+
+    msg = run_session(script, setup=setup)
+    assert msg == RawMessage(12, None, HEADER, TEXT)
+
+
+def test_commands_on_a_lost_link_fail_fast():
+    async def script(s, srv):
+        await s.select("INBOX")
+        s._lost = True  # what conn_lost_cb does
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with pytest.raises(ImapError, match="^connection lost$"):
+            await s.uid_search_from(1)
+        assert loop.time() - started < 0.5
+
+    run_session(script, command_timeout_s=5.0)
