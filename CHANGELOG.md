@@ -2,6 +2,36 @@
 
 Every release has an entry here; `backend/tests/test_version.py` checks that `version.txt` has one.
 
+## 0.4.0
+
+Local search: one full-text search over your emails, calendar events and document folders. Documents are only
+read, never changed. Email bodies are never indexed.
+
+- Config: `/etc/assistant/search.yml` (path set by `ASSISTANT_SEARCH_CONFIG`) lists the document folders (name,
+  absolute path, ignore globs), extensions, size/text/page limits and the night window (`night_cron`, Madrid time).
+  Without the file, or with it fully commented, only emails and events are searched. Folders under `/home`,
+  `/root`, `/tmp`, the assistant's own dirs or the finance app's dirs are refused, and so are nested or duplicate
+  folders. An unmounted folder is a normal state.
+- Index: a separate, rebuildable `search.db` (path set by `ASSISTANT_SEARCH_DB`, own migrations, SQLite FTS5).
+  It is not in the backup. Extraction covers md, txt, pdf (new `pypdf` dependency) and docx, with bounds against
+  zip bombs and oversized files. Files over the size limit are found by name only.
+- Indexing: a niced, memory-limited subprocess indexes the folders during the night window and handles queued
+  changes. A file that crashes the indexer is marked and skipped. A watcher queues edits and deletes; small
+  changes are indexed right away and the rest at night. New jobs: `search:reconcile` (every 5 min, syncs emails
+  and events) and `search:queue` (every minute).
+- Query syntax: words (all must match), `"phrases"`, `-excluded` words and `prefix*` (at least 3 characters).
+  Queries are limited to 200 characters and 12 terms; a bad query gives a Spanish 422.
+- API: `GET /api/v1/search` (`q`, `kinds`, `limit` 1-50, `offset`), `GET /api/v1/search/status`, and
+  `GET /api/v1/search/files/{id}` to download a document through a signed, expiring link. With search off,
+  they return 409 `SEARCH_DISABLED`.
+- Rules: new `search.run` action (`q`, `limit`, `kinds`) that pushes the top hits by ntfy. A `search-voice`
+  example rule (trigger `voice.search`, query in `event.data.q`) is seeded in `dry_run`.
+- CLI: `assistant-cli search-status` and `search-reindex [--now]` (`--now` starts a full run without waiting for
+  the night).
+- Setup and docs: `setup_assistant.sh` creates `search.yml` from `deploy/search.yml.example` (or fixes the owner
+  and mode of an existing one). It refuses forbidden or flow-style folder entries and gives the service
+  read-only access to the folders. INSTALL.md has a "Local search" section.
+
 ## 0.3.0
 
 Calendar: the assistant syncs your Google Calendar read-only (scope `calendar.readonly`). It never creates,
