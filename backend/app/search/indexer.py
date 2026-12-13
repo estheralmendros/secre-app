@@ -8,6 +8,7 @@ all file I/O happens outside any transaction, only the final write of each file 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import errno
 import gc
@@ -15,18 +16,19 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import sqlite3
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from app import db
 from app.db import SchemaTooNewError
 from app.search import scanner
 from app.search.config import Folder, Limits, SearchConfig, SearchConfigError, load_search_config
-from app.search.extract import ExtractError, extract
+from app.search.extract import ExtractError, ExtractTimeout, extract, strip_control
 from app.search.scanner import ScanEntry, needs_update, root_available
 from app.search.store import (
     DocRow,
@@ -48,6 +50,9 @@ EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_CONFIG_CHANGED = 0, 1, 2, 3
 KILLED = "killed while indexing"
 PURGE_BATCH = 500
 _CHUNK = 1024 * 1024
+FILE_TIMEOUT_S = 120.0  # wall-clock bound of one extraction (Linux, indexer subprocess only)
+_META_SEPARATORS = re.compile(r"[/_.-]")
+_deadline_enabled = False  # armed by main() only: never in the service process or in tests
 
 Known = tuple[int, int, str | None]
 
@@ -71,6 +76,41 @@ def _errno_name(exc: OSError) -> str:
     return errno.errorcode.get(exc.errno or 0, type(exc).__name__)
 
 
+def _on_alarm(signum, frame) -> None:
+    raise ExtractTimeout("timeout")
+
+
+@contextlib.contextmanager
+def _file_deadline() -> Iterator[None]:
+    """Bound the wrapped call to ``FILE_TIMEOUT_S`` with SIGALRM. A no-op unless ``main()`` armed it, where
+    ``signal.setitimer`` is missing (Windows) and off the main thread."""
+    if (
+        not _deadline_enabled
+        or not hasattr(signal, "setitimer")
+        or threading.current_thread() is not threading.main_thread()
+    ):
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, FILE_TIMEOUT_S)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _modified_at(entry: ScanEntry) -> str | None:
+    try:
+        return iso_utc(dt.datetime.fromtimestamp(entry.mtime_ns // 10**9, dt.UTC))
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _doc_meta(folder: Folder, entry: ScanEntry) -> str:
+    return " ".join(strip_control(_META_SEPARATORS.sub(" ", f"{folder.name} {entry.rel}")).split())
+
+
 def _doc_row(
     folder: Folder,
     entry: ScanEntry,
@@ -82,14 +122,13 @@ def _doc_row(
     truncated: bool = False,
     error: str | None = None,
 ) -> tuple[DocRow, str]:
-    modified = iso_utc(dt.datetime.fromtimestamp(entry.mtime_ns // 10**9, dt.UTC))
     row = DocRow(
         kind="doc",
         source_id=entry.source_id,
         title=title,
         content=content,
-        meta=entry.rel,
-        modified_at=modified,
+        meta=_doc_meta(folder, entry),
+        modified_at=_modified_at(entry),
         meta_json={
             "folder": folder.name,
             "path": entry.rel,
@@ -149,7 +188,12 @@ def index_file(
                     set_meta(conn, "in_progress", entry.source_id)
                 marked = True
                 try:
-                    done = extract(entry.abspath, entry.kind, limits)
+                    with _file_deadline():
+                        done = extract(entry.abspath, entry.kind, limits)
+                except ExtractTimeout:
+                    row, outcome = _doc_row(
+                        folder, entry, title=name, content="", status="error", sha256=None, error="timeout"
+                    )
                 except ExtractError as exc:
                     row, outcome = _doc_row(
                         folder,
@@ -197,7 +241,14 @@ def index_file(
             if not delete_doc(conn, "doc", entry.source_id):
                 outcome = "unchanged"
         elif outcome == "touched":
-            touch_doc(conn, "doc", entry.source_id, mtime_ns=entry.mtime_ns, size=entry.size)
+            touch_doc(
+                conn,
+                "doc",
+                entry.source_id,
+                mtime_ns=entry.mtime_ns,
+                size=entry.size,
+                modified_at=_modified_at(entry),
+            )
         else:
             assert row is not None
             upsert_doc(conn, row, now)
@@ -470,6 +521,8 @@ def main(argv: list[str] | None = None) -> int:
         log.error("search.yml changed since the service started; restart the service")
         return EXIT_CONFIG_CHANGED
     report = _process_setup(config.limits)
+    global _deadline_enabled
+    _deadline_enabled = hasattr(signal, "setitimer")
     if os.environ.get("ASSISTANT_SEARCH_INDEXER_SELFTEST") == "1":
         print(" ".join(f"{k}={v}" for k, v in report.items()), file=sys.stderr, flush=True)
         return EXIT_OK

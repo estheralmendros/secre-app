@@ -5,9 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import errno
 import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,7 @@ from app import db
 from app.search import config as search_config
 from app.search import indexer, scanner
 from app.search.config import DEFAULT_EXTENSIONS, DEFAULT_NIGHT_CRON, Folder, Limits, SearchConfig
-from app.search.extract import ExtractError
+from app.search.extract import ExtractError, ExtractTimeout
 from app.search.query import parse_query
 from app.search.store import get_meta, search, set_meta
 from app.timeutil import iso_utc
@@ -363,6 +365,93 @@ def test_index_file_outcomes(sconn, tmp_path):
     assert indexer.index_file(sconn, folder, entry, known, limits, now) == "removed"
     assert docs(sconn) == {} and db_state is not None
     assert indexer.index_file(sconn, folder, entry, None, limits, now) == "unchanged"
+
+
+def test_doc_meta_has_folder_name_and_spaced_path(sconn, tmp_path):
+    root = tmp_path / "trabajo_x"
+    write(root / "sub_dir" / "informe-final.v2.md", "contenido")
+    indexer.run_night(sconn, make_config(Folder("trabajo_x", root, ())), Clock())
+    meta = sconn.execute("SELECT meta FROM docs_fts").fetchone()[0]
+    assert meta == "trabajo x sub dir informe final v2 md"
+    assert found(sconn, "trabajo") == ["sub_dir/informe-final.v2.md"]
+
+
+def test_doc_meta_has_no_control_chars(tmp_path):
+    root = tmp_path / "n"
+    path = write(root / "a.md", "x")
+    folder = Folder("n", root, ())
+    entry = scanner.entry_for(folder, path, frozenset(DEFAULT_EXTENSIONS))
+    entry = scanner.ScanEntry(entry.source_id, "a\x02b.md", entry.abspath, "md", entry.mtime_ns, entry.size)
+    row, _ = indexer._doc_row(folder, entry, title="t", content="c", status="ok", sha256="h")
+    assert "\x02" not in row.meta
+
+
+def test_absurd_mtime_gives_no_modified_at(tmp_path):
+    root = tmp_path / "n"
+    path = write(root / "a.md", "x")
+    folder = Folder("n", root, ())
+    entry = scanner.entry_for(folder, path, frozenset(DEFAULT_EXTENSIONS))
+    entry = scanner.ScanEntry(entry.source_id, entry.rel, entry.abspath, "md", 10**30, entry.size)
+    row, _ = indexer._doc_row(folder, entry, title="t", content="c", status="ok", sha256="h")
+    assert row.modified_at is None
+
+
+def test_touched_file_updates_modified_at(sconn, tmp_path):
+    root = tmp_path / "n"
+    path = write(root / "a.md", "uno")
+    config = make_config(Folder("n", root, ()))
+    indexer.run_night(sconn, config, Clock())
+    before = docs(sconn)["a.md"]["modified_at"]
+    bump(path, 3600)
+    indexer.run_night(sconn, config, Clock())
+    after = docs(sconn)["a.md"]["modified_at"]
+    assert after != before and after > before
+
+
+def _slow_extract(path, kind, limits):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        time.sleep(0.01)
+    raise AssertionError("the deadline never fired")
+
+
+@pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="needs signal.setitimer (Linux)")
+def test_per_file_timeout_marks_the_file_as_error(sconn, tmp_path, monkeypatch):
+    root = tmp_path / "n"
+    write(root / "a.md", "uno")
+    write(root / "b.md", "dos")
+    monkeypatch.setattr(indexer, "FILE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(indexer, "_deadline_enabled", True)
+    calls = []
+
+    def slow_then_fast(path, kind, limits):
+        calls.append(path.name)
+        if path.name == "a.md":
+            return _slow_extract(path, kind, limits)
+        return real(path, kind, limits)
+
+    real = indexer.extract
+    monkeypatch.setattr(indexer, "extract", slow_then_fast)
+    previous = signal.getsignal(signal.SIGALRM)
+    result = indexer.run_night(sconn, make_config(Folder("n", root, ())), Clock())
+    assert docs(sconn)["a.md"]["status"] == "error" and docs(sconn)["a.md"]["error"] == "timeout"
+    assert docs(sconn)["b.md"]["status"] == "ok"
+    assert result["errors"] == 1 and calls == ["a.md", "b.md"]
+    assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    assert signal.getsignal(signal.SIGALRM) == previous
+    assert get_meta(sconn, "in_progress") is None
+
+
+def test_deadline_is_disarmed_by_default(sconn, tmp_path, monkeypatch):
+    armed = []
+    monkeypatch.setattr(signal, "setitimer", lambda *a: armed.append(a), raising=False)
+    root = tmp_path / "n"
+    write(root / "a.md", "uno")
+    indexer.run_night(sconn, make_config(Folder("n", root, ())), Clock())
+    assert armed == []
+    assert issubclass(ExtractTimeout, TimeoutError)
+    with indexer._file_deadline():  # a no-op context, also on Windows
+        pass
 
 
 # --- run_queue ----------------------------------------------------------------------------------------

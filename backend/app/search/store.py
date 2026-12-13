@@ -118,11 +118,19 @@ def upsert_doc(conn: sqlite3.Connection, row: DocRow, now: dt.datetime) -> int:
     return doc_id
 
 
-def touch_doc(conn: sqlite3.Connection, kind: str, source_id: str, *, mtime_ns: int, size: int) -> None:
-    """Same content hash: update mtime_ns/size only (no FTS rewrite)."""
+def touch_doc(
+    conn: sqlite3.Connection,
+    kind: str,
+    source_id: str,
+    *,
+    mtime_ns: int,
+    size: int,
+    modified_at: str | None,
+) -> None:
+    """Same content hash: update mtime_ns/size/modified_at only (no FTS rewrite)."""
     conn.execute(
-        "UPDATE docs SET mtime_ns = ?, size = ? WHERE kind = ? AND source_id = ?",
-        (mtime_ns, size, kind, source_id),
+        "UPDATE docs SET mtime_ns = ?, size = ?, modified_at = ? WHERE kind = ? AND source_id = ?",
+        (mtime_ns, size, modified_at, kind, source_id),
     )
 
 
@@ -269,6 +277,11 @@ def snippet_plain(raw: str, mark: str = "*") -> str:
 
 
 def status_counts(conn: sqlite3.Connection) -> dict:
+    with _read_txn(conn):  # one snapshot for all the counts
+        return _status_counts(conn)
+
+
+def _status_counts(conn: sqlite3.Connection) -> dict:
     by_kind = {"doc": 0, "email": 0, "event": 0}
     for r in conn.execute("SELECT kind, COUNT(*) AS n FROM docs GROUP BY kind"):
         by_kind[r["kind"]] = r["n"]

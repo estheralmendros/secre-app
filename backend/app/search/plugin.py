@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import datetime as dt
 import logging
 from collections.abc import Mapping, Sequence
@@ -164,13 +163,10 @@ async def execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str,
     limit = params.get("limit", LIMIT_DEFAULT)
     kinds = frozenset(params.get("kinds", KINDS))
 
-    def run() -> list[store.Hit]:
-        with service.pool.connection() as conn:
-            return store.search(conn, parsed, kinds=kinds, limit=limit, offset=0)[0]
-
     try:
-        async with service.slot():
-            hits = await asyncio.to_thread(run)
+        hits = await service.run_read(
+            lambda conn: store.search(conn, parsed, kinds=kinds, limit=limit, offset=0)[0]
+        )
     except QueryError as exc:
         raise ActionError(f"invalid query: {exc}") from None
     title, body = format_results(q, hits, ctx.now)

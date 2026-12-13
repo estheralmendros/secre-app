@@ -198,3 +198,18 @@ def test_root_available_false_for_a_link_into_a_forbidden_root(tmp_path, monkeyp
 def test_needs_update(known, expected):
     entry = ScanEntry("n/a.md", "a.md", Path("a.md"), "md", 10, 5)
     assert needs_update(entry, known) is expected
+
+
+def test_symlinked_file_into_a_hidden_subtree_is_refused(tmp_path):
+    root = tmp_path / "notas"
+    _write(root / ".git" / "notes.md", "secret")
+    _write(root / "ok.md")
+    if not _symlink(root / "x.md", root / ".git" / "notes.md"):
+        pytest.skip("symlinks unavailable")
+    folder = Folder("notas", root, ())
+    assert [e.rel for e in walk_root(folder, EXTENSIONS)] == ["ok.md"]
+    assert entry_for(folder, root / "x.md", EXTENSIONS) is None
+    ignoring = Folder("notas", root, ("privado",))
+    _write(root / "privado" / "p.md", "p")
+    assert _symlink(root / "y.md", root / "privado" / "p.md")
+    assert "y.md" not in [e.rel for e in walk_root(ignoring, EXTENSIONS)]

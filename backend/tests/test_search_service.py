@@ -300,6 +300,34 @@ async def test_reindex_now_starts_full_first_and_clears_the_flag(env):
 
 
 @arun
+async def test_reindex_now_flag_survives_when_the_full_run_cannot_start(env):
+    env.spawn = FakeSpawn(raises=NotImplementedError())
+    svc = await started(env)
+    try:
+        set_flag(env, "reindex_now", "1")
+        assert await svc.drain(env.clock()) is None
+        assert env.read("SELECT value FROM meta WHERE key = 'reindex_now'") == [("1",)]
+    finally:
+        await svc.stop()
+
+
+@arun
+async def test_reindex_now_flag_survives_a_running_night_and_the_full_run_starts_later(env):
+    svc = await started(env)
+    try:
+        await svc.night(env.clock())
+        set_flag(env, "reindex_now", "1")
+        assert await svc.drain(env.clock()) is None
+        assert env.read("SELECT value FROM meta WHERE key = 'reindex_now'") == [("1",)]
+        env.spawn.procs[0].finish(0)
+        await asyncio.sleep(0.02)
+        assert await svc.drain(env.clock()) == "full"
+        assert env.read("SELECT value FROM meta WHERE key = 'reindex_now'") == []
+    finally:
+        await svc.stop()
+
+
+@arun
 async def test_night_waits_for_a_running_queue(env):
     svc = await started(env)
     try:
@@ -399,17 +427,98 @@ async def test_exit_codes_are_logged(env, caplog):
             await svc.night(env.clock())
             env.spawn.procs[-1].finish(3)
             await asyncio.sleep(0.02)
-            await svc.night(env.clock())
-            env.spawn.procs[-1].finish(3)
-            await asyncio.sleep(0.02)
-            await svc.night(env.clock())
-            env.spawn.procs[-1].finish(0)
-            await asyncio.sleep(0.02)
+            assert await svc.night(env.clock()) is None  # refused until restart
         assert "search indexer night exited -9" in caplog.text
         assert caplog.text.count("search indexer refused: search.yml changed, restart the service") == 1
         assert "exited 3" not in caplog.text and "exited 0" not in caplog.text
     finally:
         await svc.stop()
+
+
+@arun
+async def test_exit_3_stops_every_spawn_until_restart(env):
+    svc = await started(env)
+    try:
+        queue_row(env)
+        assert await svc.drain(env.clock()) == "queue"
+        env.spawn.procs[0].finish(3)
+        await asyncio.sleep(0.02)
+        set_flag(env, "reindex_now", "1")
+        assert await svc.drain(env.clock()) is None
+        assert await svc.night(env.clock()) is None
+        assert env.spawn.modes() == ["queue"]
+        assert env.read("SELECT value FROM meta WHERE key = 'reindex_now'") == [("1",)]
+    finally:
+        await svc.stop()
+
+
+@arun
+async def test_a_sigterm_exit_during_stop_is_not_warned(env, caplog):
+    svc = await started(env)
+    queue_row(env)
+    await svc.drain(env.clock())
+    with caplog.at_level(logging.WARNING, logger="app.search.service"):
+        await svc.stop()
+    assert "exited -15" not in caplog.text
+
+
+@arun
+async def test_disabled_documents_do_not_write_without_a_flag(env, monkeypatch):
+    svc = await started(env, config=None)
+    try:
+        calls = []
+        monkeypatch.setattr(SearchService, "_clear_flag", staticmethod(lambda c: calls.append(1)))
+        await svc.drain(env.clock())
+        assert calls == []
+        set_flag(env, "reindex_now", "1")
+        await svc.drain(env.clock())
+        assert calls == [1]
+    finally:
+        await svc.stop()
+
+
+@arun
+async def test_start_survives_an_oserror_opening_the_db(env, monkeypatch, caplog):
+    def boom(path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(store, "open_search_db", boom)
+    with caplog.at_level(logging.ERROR, logger="app.search.service"):
+        svc = await started(env)
+    assert svc.enabled is False and "search disabled: PermissionError" in caplog.text
+
+
+@arun
+async def test_a_dead_watcher_is_restarted_with_the_same_folders(env, caplog):
+    svc = await started(env)
+    try:
+        first = svc._watcher_task
+        assert first is not None
+        first.cancel()
+        await asyncio.sleep(0.02)
+        assert first.done()
+        with caplog.at_level(logging.WARNING, logger="app.search.service"):
+            await svc.refresh_watcher()
+        assert svc._watcher_task is not first and not svc._watcher_task.done()
+        assert "search watcher restarted" in caplog.text
+    finally:
+        await svc.stop()
+
+
+def test_full_reindex_pending_counts_reindex_now():
+    counts = {
+        "by_kind": {},
+        "last_runs": {},
+        "doc_status": {},
+        "truncated": 0,
+        "queue": 0,
+        "last_reconcile_at": None,
+        "full_reindex": False,
+        "reindex_now": True,
+    }
+    st = service.SearchStatus.disabled()
+    st = dataclasses.replace(st, counts=counts)
+    assert st.as_dict()["full_reindex_pending"] is True
 
 
 @arun

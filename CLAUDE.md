@@ -29,7 +29,7 @@ context/config/DB/API, `prd2.md` rules engine (core-platform), `prd3.md` deploym
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout` (`bin/` on Linux).
 CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | search-status | search-reindex [--now] | calendar-auth --client-secret <json>` (`calendar-auth` runs on the PC, no `ASSISTANT_*` needed)
-(others need `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`; search also `ASSISTANT_SEARCH_CONFIG`, `ASSISTANT_SEARCH_DB`). On the Pi: `sudo assistant-cli <same>`.
+(others need `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`; search also reads `ASSISTANT_SEARCH_CONFIG`, `ASSISTANT_SEARCH_DB`, both defaulted). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
 pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars: `backend/app/config.py`,
 `deploy/assistant.env.example`.
@@ -52,7 +52,7 @@ backend/app/
   cli.py         python -m app.cli
   rules/         model, registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
   api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar, search
-  mail/          accounts, imap (aioimaplib seam), parse, classifier, connector, mailbox, service, store, digest, plugin
+  mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin
   search/        config (search.yml), scanner, extract, query, store (search.db), indexer (niced subprocess), reconcile, watcher, links (signed doc links), service (own `slot()` limiter for search.db, never main `db_slot`), plugin (jobs, `search.run`); migrations/
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only calendar sync)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
@@ -119,7 +119,7 @@ make a rule invalid; the loader keeps the last valid version, reloads live. Exam
 ## Restore a backup
 
 Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`), stop the service, copy
-`assistant.db` (600) + `rules/` over `/var/lib/assistant/`, delete `-wal`/`-shm`, `sudo assistant-cli migrate`, start. Email/calendar secret files and `search.db` (rebuilt) are not in the backup.
+`assistant.db` (600, owner `assistant`) + `rules/` over `/var/lib/assistant/`, delete `-wal`/`-shm`, `sudo assistant-cli migrate`, start. Email/calendar/search config files (keep copies) and `search.db` (rebuilt) are not in the backup. Full steps: `deploy/INSTALL.md`.
 
 ## Testing approach
 

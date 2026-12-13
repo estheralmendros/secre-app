@@ -154,3 +154,15 @@ def test_a_failing_callback_does_not_stop_the_watcher(tmp_path, monkeypatch, cap
         asyncio.run(FolderWatcher(make_config(folder), boom, noop).run([folder], asyncio.Event()))
     assert calls == ["a.md", "b.md"]
     assert "search watcher stopped" not in caplog.text
+
+
+def test_mixed_batch_for_one_path_calls_both_callbacks(tmp_path, monkeypatch):
+    folder = Folder("notas", tmp_path, ())
+    path = str(tmp_path / "a.md")
+    monkeypatch.setattr(watcher, "awatch", FakeAwatch([{(Change.modified, path), (Change.deleted, path)}]))
+    rec = Recorder()
+    asyncio.run(
+        FolderWatcher(make_config(folder), rec.on_change, rec.on_delete).run([folder], asyncio.Event())
+    )
+    assert [p.name for _, p in rec.changed] == ["a.md"]
+    assert [p.name for _, p in rec.deleted] == ["a.md"]

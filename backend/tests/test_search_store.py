@@ -120,8 +120,12 @@ def test_touch_doc_and_doc_state_and_get_doc(conn):
     i = add(conn, doc(mtime_ns=5, size=7, sha256="h", truncated=True, status="ok"))
     add(conn, doc("other/b.md", root="other", mtime_ns=1, size=1, sha256=None))
     with db.transaction(conn):
-        touch_doc(conn, "doc", "n/a.md", mtime_ns=9, size=10)
+        touch_doc(conn, "doc", "n/a.md", mtime_ns=9, size=10, modified_at="2026-12-05T00:00:00Z")
     assert doc_state(conn, "n") == {"n/a.md": (9, 10, "h")}
+    assert get_doc(conn, i)["modified_at"] == "2026-12-05T00:00:00Z"
+    with db.transaction(conn):
+        touch_doc(conn, "doc", "n/a.md", mtime_ns=9, size=10, modified_at=None)
+    assert get_doc(conn, i)["modified_at"] is None
     row = get_doc(conn, i)
     assert row["truncated"] == 1 and row["indexed_at"] == "2026-12-09T07:00:00Z"
     assert get_doc(conn, 9999) is None
@@ -265,3 +269,12 @@ def test_finish_run_rejects_unknown_count(conn):
     rid = start_run(conn, "full", NOW)
     with pytest.raises(TypeError):
         finish_run(conn, rid, NOW, "ok", bogus=1)
+
+
+def test_status_counts_reads_one_snapshot(conn):
+    seen = []
+    conn.set_trace_callback(seen.append)
+    status_counts(conn)
+    conn.set_trace_callback(None)
+    assert seen[0] == "BEGIN" and seen[-1] == "COMMIT"
+    assert not conn.in_transaction

@@ -12,6 +12,7 @@ import json
 import sqlite3
 
 from app import db
+from app.search.extract import strip_control
 from app.search.store import DocRow, delete_doc, fingerprints, set_meta, upsert_doc
 from app.timeutil import iso_utc
 
@@ -23,7 +24,12 @@ def _fingerprint(*fields) -> str:
     return hashlib.sha256(json.dumps(fields, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def _text(value):
+    return strip_control(value) if isinstance(value, str) else value
+
+
 def _doc(kind, source_id, title, content, meta, modified_at, meta_json) -> DocRow:
+    title, content, meta = _text(title), _text(content), _text(meta)
     return DocRow(
         kind=kind,
         source_id=source_id,

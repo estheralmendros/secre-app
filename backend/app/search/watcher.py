@@ -16,7 +16,7 @@ from watchfiles import Change, awatch
 
 from app.search.config import Folder, SearchConfig
 from app.search.extract import kind_for
-from app.search.scanner import _excluded
+from app.search.scanner import excluded
 
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ class FolderWatcher:
         if found is None:
             return False
         folder, parts = found
-        if _excluded(parts, folder.ignore):
+        if excluded(parts, folder.ignore):
             return False
         return kind_for(Path(path), self._config.extensions) is not None
 
@@ -75,12 +75,16 @@ class FolderWatcher:
 
     async def _dispatch(self, roots: list[Folder], changes) -> None:
         # One call per path and batch: a path that was added and modified (or replaced) exists now.
-        alive: dict[str, bool] = {}
+        # A path with both kinds of change (modified then deleted) gets both callbacks: ``on_change`` ignores
+        # a missing file and ``on_delete`` checks that the file is really gone.
+        seen: dict[str, set[bool]] = {}
         for change, path in changes:
-            alive[path] = alive.get(path, False) or change != Change.deleted
-        for path in sorted(alive):
+            seen.setdefault(path, set()).add(change != Change.deleted)
+        for path in sorted(seen):
             found = self._locate(roots, path)
             if found is None or not self._accepts(roots, path):
                 continue  # outside every root (should not happen) or ignored: belt and braces
-            callback = self._on_change if alive[path] else self._on_delete
-            await self._call(callback, found[0].name, Path(path))
+            if True in seen[path]:
+                await self._call(self._on_change, found[0].name, Path(path))
+            if False in seen[path]:
+                await self._call(self._on_delete, found[0].name, Path(path))

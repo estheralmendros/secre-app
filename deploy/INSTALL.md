@@ -188,6 +188,7 @@ whether the service is stopped or unhealthy, with the journal command and the sn
 
 The email accounts file is not part of the backup: see "Email accounts", item 8.
 The calendar file is not part of the backup either: see "Calendar (Google)", item 11.
+The search file (`/etc/assistant/search.yml`) is not part of the backup either: keep a copy of it.
 The search index (`search.db`) is not either; it is rebuilt: see "Local search", item 9.
 
 1. Stop the service: `sudo systemctl stop assistant`.

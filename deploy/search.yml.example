@@ -4,6 +4,8 @@
 #   sudo bash setup_assistant.sh   (actualiza el sandbox)   y   sudo systemctl restart assistant
 # Las rutas: absolutas, solo letras, cifras, . _ - y /, nunca bajo /home, /root, /var/lib/assistant,
 # /etc/assistant ni las carpetas de la app de finanzas. El usuario 'assistant' debe poder leerlas.
+# Escribe cada carpeta en estilo de bloque (una línea `path: /ruta` por carpeta); el estilo en línea
+# `- {name: x, path: /srv/x}` no está permitido y setup_assistant.sh lo rechaza.
 # La primera indexación de una carpeta se hace por la noche; para no esperar:
 #   sudo assistant-cli search-reindex --now
 # Guía: deploy/INSTALL.md, "Local search".

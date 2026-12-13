@@ -36,6 +36,8 @@ FORBIDDEN_ROOTS = (
     "/proc",
     "/sys",
     "/dev",
+    "/tmp",
+    "/var/tmp",
 )
 MAX_FOLDERS = 20
 FILE = "search.yml"
@@ -188,13 +190,24 @@ def _folders(value: Any) -> tuple[Folder, ...]:
     if not isinstance(value, list) or not 1 <= len(value) <= MAX_FOLDERS:
         raise SearchConfigError(f"{FILE}: folders must be a list of 1 to {MAX_FOLDERS} entries")
     folders = tuple(_folder(i, item) for i, item in enumerate(value))
+    real = {f.name: _norm(os.path.realpath(f.path)) if os.path.lexists(f.path) else None for f in folders}
     for i, one in enumerate(folders):
         a = _norm(one.path.as_posix())
         for other in folders[:i]:
             b = _norm(other.path.as_posix())
             if one.name == other.name:
                 raise SearchConfigError(f"{FILE}: folder {one.name!r}: duplicate name")
-            if a == b or a.startswith(b + "/") or b.startswith(a + "/"):
+            ra, rb = real[one.name], real[other.name]
+            if (
+                a == b
+                or a.startswith(b + "/")
+                or b.startswith(a + "/")
+                or (
+                    ra is not None
+                    and rb is not None
+                    and (ra == rb or ra.startswith(rb + "/") or rb.startswith(ra + "/"))
+                )
+            ):
                 raise SearchConfigError(
                     f"{FILE}: folders {other.name!r} and {one.name!r} are equal or nested; use disjoint paths"
                 )

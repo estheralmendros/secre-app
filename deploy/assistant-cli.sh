@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installed as a root-owned COPY at /usr/local/bin/assistant-cli by setup_assistant.sh.
 #   assistant-cli pair --name <device> | devices | revoke <id> | migrate | backup | lists | snapshot <path>
+#                   | search-status | search-reindex [--now] | calendar-auth --client-secret <json>
 # Runs through sudo as root, so while root it reads ONLY /etc/assistant/assistant.env (line parser, never
 # source/eval) and executes nothing from /opt/assistant: the last command drops to `assistant` first.
 # Not root (dev PC): same command as the current user. umask 077: new files are owner-only.

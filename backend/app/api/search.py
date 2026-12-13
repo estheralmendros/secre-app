@@ -10,16 +10,17 @@ import datetime as dt
 import os
 import sqlite3
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path as FsPath
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import FileResponse
 
 from app import auth
 from app.api.deps import get_now, require_device
 from app.api.errors import ApiError, not_found, validation
-from app.search import links, store
+from app.search import links, scanner, store
 from app.search.query import QueryError, parse_query
 from app.search.service import SearchService, SearchStatus
 
@@ -37,6 +38,7 @@ FILE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, no-store",
     "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "sandbox",
 }
 
 
@@ -135,12 +137,15 @@ def _doc_file(service: SearchService, row: sqlite3.Row | None) -> str:
         inside = False
     if not (inside and candidate != base and os.path.isfile(candidate) and os.access(candidate, os.R_OK)):
         raise not_found("Documento")
+    # still eligible now (a new ignore rule or extension change hides it before the night run does)
+    if scanner.entry_for(folder, FsPath(folder.path, row["path"]), service.config.extensions) is None:
+        raise not_found("Documento")
     return candidate
 
 
 @router.get("/files/{doc_id}")
 def get_file(
-    doc_id: int,
+    doc_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
     download: bool = False,
     service: SearchService = Depends(_service),
     conn: sqlite3.Connection = Depends(_search_conn),
@@ -180,5 +185,5 @@ async def _optional_slot(request: Request) -> AsyncIterator[None]:
 def status(request: Request, _slot: None = Depends(_optional_slot)) -> dict[str, Any]:
     service = request.app.state.services.get("search")
     if service is None:
-        return SearchStatus(False, False, False, False, None, False, None, ()).as_dict()
+        return SearchStatus.disabled().as_dict()
     return service.status().as_dict()

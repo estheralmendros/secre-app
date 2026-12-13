@@ -107,13 +107,6 @@ def test_unreadable_file_is_an_error(tmp_path, monkeypatch):
         load_search_config(path, explicit=False)
 
 
-def test_shipped_example_would_disable_search(tmp_path):
-    example = Path(__file__).resolve().parents[2] / "deploy" / "search.yml.example"
-    if not example.exists():  # shipped by prd5
-        pytest.skip("deploy/search.yml.example is part of prd5")
-    assert load_search_config(example, explicit=True) is None
-
-
 def test_yaml_error_never_quotes_the_source(tmp_path):
     with pytest.raises(SearchConfigError) as exc:
         load(tmp_path, "folders: [secret-token-xyz\n  - : :\n")
@@ -184,7 +177,8 @@ def test_forbidden_paths_name_the_folder(tmp_path, bad):
         ("/run", False), ("/run/user", False), ("/run/user/1000", False), ("/home", False),
         ("/home/x", False), ("/proc/1", False), ("/sys", False), ("/dev/shm", False),
         ("/etc/assistant", False), ("/var/lib/bank", False), ("/var/lib/assistant/x", False),
-        ("/opt/bank", False), ("/etc/bankx", True), ("/etc/ssl", True),
+        ("/opt/bank", False),
+        ("/tmp/x", False), ("/var/tmp", False), ("/tmpx", True), ("/etc/bankx", True), ("/etc/ssl", True),
         ("relative", False), ("", False), ("/srv/a b", False), ("/srv/../etc", False),
         ("/srv/./a", False), ("/srv//a", False), ("/srv/ñ", False), ("/srv/a\n", False),
     ],
@@ -195,7 +189,7 @@ def test_path_allowed_table(path, allowed):
 
 def test_forbidden_roots_constant():
     assert "/etc/assistant" in FORBIDDEN_ROOTS and "/var/lib/bank" in FORBIDDEN_ROOTS
-    assert len(FORBIDDEN_ROOTS) == 11
+    assert len(FORBIDDEN_ROOTS) == 13
 
 
 def _link_dir(link: Path, target: Path) -> bool:
@@ -274,6 +268,12 @@ def test_search_yml_example_is_disabled_as_shipped(tmp_path):
     assert load_search_config(target, explicit=True) is None
 
 
+def test_search_yml_example_states_block_style_is_required():
+    head = EXAMPLE.read_text(encoding="utf-8").partition("\n#\n")[0].lower()
+    assert "estilo de bloque" in head
+    assert "{name:" in head  # names the flow form that setup_assistant.sh refuses
+
+
 def test_search_yml_example_uncommented_is_valid(tmp_path):
     text = _uncommented(EXAMPLE.read_text(encoding="utf-8"))
     target = tmp_path / "search.yml"
@@ -285,3 +285,16 @@ def test_search_yml_example_uncommented_is_valid(tmp_path):
     assert cfg.extensions == frozenset(DEFAULT_EXTENSIONS)
     assert cfg.limits == Limits()
     assert cfg.night_cron == DEFAULT_NIGHT_CRON
+
+
+def test_folders_nested_through_a_symlink_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "_well_formed", lambda path: True)
+    real = tmp_path / "a"
+    (real / "sub").mkdir(parents=True)
+    link = tmp_path / "b"
+    if not _link_dir(link, real / "sub"):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(SearchConfigError, match="nested"):
+        load(tmp_path, folders_text(("a", f"'{real.as_posix()}'"), ("b", f"'{link.as_posix()}'")))
+    with pytest.raises(SearchConfigError, match="nested"):
+        load(tmp_path, folders_text(("b", f"'{link.as_posix()}'"), ("a", f"'{real.as_posix()}'")))

@@ -29,6 +29,14 @@ def test_kind_for():
     assert kind_for(Path("noext"), frozenset({"pdf"})) is None
 
 
+def test_kind_for_md_covers_markdown_suffix():
+    assert kind_for(Path("a.markdown"), frozenset({"md"})) == "md"
+    assert kind_for(Path("a.md"), frozenset({"md"})) == "md"
+    assert kind_for(Path("a.markdown"), frozenset({"markdown"})) == "md"
+    assert kind_for(Path("a.md"), frozenset({"markdown"})) is None
+    assert kind_for(Path("a.markdown"), frozenset({"txt"})) is None
+
+
 def test_md_title_from_heading_with_closing_hashes(tmp_path):
     p = write(tmp_path, "n.md", "texto previo\n\n## Acta de la reunión ##\n\ncuerpo\n")
     r = extract(p, "md", LIMITS)
@@ -200,3 +208,114 @@ def test_docx_text_capped(tmp_path):
     r = extract(p, "docx", Limits(max_text_kb=64))
     assert r.truncated
     assert len(r.text.encode("utf-8")) <= 64 * 1024
+
+
+def _patch_flag(path: Path, bit: int) -> None:
+    data = path.read_bytes()
+    out = bytearray(data)
+    for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        i = 0
+        while (i := data.find(sig, i)) != -1:
+            out[i + off] |= bit
+            i += 4
+    path.write_bytes(bytes(out))
+
+
+def test_docx_corrupt_deflate_is_extract_error(tmp_path):
+    p = tmp_path / "c.docx"
+    rng = random.Random(3)
+    words = " ".join("".join(rng.choice("abcdefghij") for _ in range(7)) for _ in range(3000))
+    with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", f"<w:document><w:p>{words}</w:p></w:document>")
+    data = bytearray(p.read_bytes())
+    start = 30 + len("word/document.xml") + 200
+    for i in range(start, start + 60):
+        data[i] ^= 0xFF
+    p.write_bytes(bytes(data))
+    with pytest.raises(ExtractError):
+        extract(p, "docx", LIMITS)
+
+
+def test_docx_encrypted_member_is_extract_error(tmp_path):
+    p = make_docx(tmp_path / "e.docx", ["x"])
+    _patch_flag(p, 0x1)
+    with pytest.raises(ExtractError):
+        extract(p, "docx", LIMITS)
+
+
+def test_pdf_unexpected_builtin_error_is_extract_error(tmp_path, monkeypatch):
+    import pypdf
+
+    p = make_pdf(tmp_path / "a.pdf", ["x"])
+
+    def boom(*a, **k):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(pypdf, "PdfReader", boom)
+    with pytest.raises(ExtractError, match="IndexError"):
+        extract(p, "pdf", LIMITS)
+
+
+def test_memory_error_still_propagates(tmp_path, monkeypatch):
+    import pypdf
+
+    p = make_pdf(tmp_path / "a.pdf", ["x"])
+
+    def boom(*a, **k):
+        raise MemoryError
+
+    monkeypatch.setattr(pypdf, "PdfReader", boom)
+    with pytest.raises(MemoryError):
+        extract(p, "pdf", LIMITS)
+
+
+def test_pdf_title_control_chars_stripped(tmp_path):
+    p = make_pdf(tmp_path / "a.pdf", ["texto"], title="Mi \x02informe\x03")
+    assert extract(p, "pdf", LIMITS).title == "Mi informe"
+
+
+def test_docx_title_control_chars_stripped(tmp_path):
+    p = make_docx(tmp_path / "a.docx", ["texto"], title="Con\x7ftrato")
+    assert extract(p, "docx", LIMITS).title == "Contrato"
+
+
+def test_file_name_title_control_chars_stripped():
+    from app.search.extract import _title
+
+    assert _title(None, Path("a\x02b.txt")) == "ab.txt"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-32"])
+def test_docx_utf16_dtd_refused(tmp_path, encoding):
+    xml = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><w:document/>'
+    p = tmp_path / "u.docx"
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("word/document.xml", xml.encode(encoding))
+    with pytest.raises(ExtractError, match="docx with DTD"):
+        extract(p, "docx", LIMITS)
+
+
+def test_docx_dtd_after_long_prolog_refused(tmp_path):
+    xml = "<?xml version='1.0'?><!--" + "x" * 10000 + '--><!DOCTYPE x [<!ENTITY a "b">]><w:document/>'
+    p = tmp_path / "l.docx"
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("word/document.xml", xml)
+    with pytest.raises(ExtractError, match="docx with DTD"):
+        extract(p, "docx", LIMITS)
+
+
+def test_docx_dtd_split_across_chunks_refused(tmp_path):
+    from app.search import extract as ex
+
+    prefix = b"<!--" + b"x" * (ex._CHUNK - 4 - 4 - 3) + b"-->"  # the chunk ends in the middle of "<!DOCTYPE"
+    assert len(prefix) == ex._CHUNK - 4
+    p = tmp_path / "s.docx"
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("word/document.xml", prefix + b"<!DOCTYPE x><w:document/>")
+    with pytest.raises(ExtractError, match="docx with DTD"):
+        extract(p, "docx", LIMITS)
+
+
+def test_md_title_search_stops_early_on_huge_single_line(tmp_path):
+    p = write(tmp_path, "h.md", "# Titulo\n" + "palabra " * 1000)
+    assert extract(p, "md", LIMITS).title == "Titulo"

@@ -235,6 +235,26 @@ def test_pdf_is_served_inline_with_security_headers(env):
     assert r.content == (env.folder / "factura.pdf").read_bytes()
 
 
+def test_files_are_served_sandboxed(env):
+    doc_id = pdf_doc(env, "factura.pdf")
+    r = env.get(f"/api/v1/search/files/{doc_id}")
+    assert r.headers["content-security-policy"] == "sandbox"
+
+
+def test_huge_doc_id_is_422_not_500(env):
+    r = env.get("/api/v1/search/files/99999999999999999999")
+    assert r.status_code == 422 and r.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert env.get("/api/v1/search/files/0").status_code == 422
+
+
+def test_file_no_longer_eligible_is_404(env):
+    doc_id = pdf_doc(env, "a.pdf")
+    env.svc.config = dataclasses.replace(
+        env.svc.config, folders=(dataclasses.replace(env.svc.config.folders[0], ignore=("*.pdf",)),)
+    )
+    assert env.get(f"/api/v1/search/files/{doc_id}").status_code == 404
+
+
 def test_download_is_an_attachment_and_non_ascii_names_are_encoded(env):
     doc_id = pdf_doc(env)
     r = env.get(f"/api/v1/search/files/{doc_id}", params={"download": "true"})

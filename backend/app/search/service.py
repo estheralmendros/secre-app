@@ -54,6 +54,19 @@ class SearchStatus:
     counts: dict | None  # store.status_counts (None until the service is enabled)
     folders: tuple[dict, ...]
 
+    @classmethod
+    def disabled(cls) -> SearchStatus:
+        return cls(
+            enabled=False,
+            fts5=False,
+            documents_enabled=False,
+            watcher=False,
+            indexer_running=None,
+            indexer_available=False,
+            counts=None,
+            folders=(),
+        )
+
     def as_dict(self) -> dict:
         c = self.counts
         by_kind = c["by_kind"] if c else {"doc": 0, "email": 0, "event": 0}
@@ -76,7 +89,7 @@ class SearchStatus:
             "last_night_run": max(night, key=lambda r: r["id"]) if night else None,
             "last_queue_run": runs.get("queue"),
             "last_reconcile_at": c["last_reconcile_at"] if c else None,
-            "full_reindex_pending": c["full_reindex"] if c else False,
+            "full_reindex_pending": bool(c["full_reindex"] or c["reindex_now"]) if c else False,
         }
 
 
@@ -110,7 +123,7 @@ class SearchService:
         self._mode: str | None = None
         self._proc_task: asyncio.Task | None = None
         self._indexer_available = True
-        self._refused_logged = False
+        self._refused = False
         self._watcher_task: asyncio.Task | None = None
         self._watcher_stop: asyncio.Event | None = None
         self._watched: frozenset[str] = frozenset()
@@ -134,7 +147,7 @@ class SearchService:
             return None
         try:
             conn = store.open_search_db(self._db_path)
-        except (SchemaTooNewError, sqlite3.DatabaseError) as exc:
+        except (SchemaTooNewError, sqlite3.DatabaseError, OSError) as exc:
             log.error("search disabled: %s: %s", type(exc).__name__, exc)
             return None
         try:
@@ -144,7 +157,7 @@ class SearchService:
                     "WHERE finished_at IS NULL",
                     (iso_utc(self._clock()),),
                 )
-        except sqlite3.DatabaseError as exc:
+        except (sqlite3.DatabaseError, OSError) as exc:
             log.error("search disabled: %s: %s", type(exc).__name__, exc)
             return None
         finally:
@@ -196,14 +209,14 @@ class SearchService:
         with self.pool.connection() as conn:
             return fn(conn)
 
-    async def _run(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
+    async def run_read(self, fn: Callable[[sqlite3.Connection], Any]) -> Any:
         async with self.slot():
             return await asyncio.to_thread(self._borrow, fn)
 
     async def _run_transient(self, fn: Callable[[sqlite3.Connection], Any], what: str) -> tuple[bool, Any]:
         """(ok, value); a locked database is logged and reported as not ok, never raised."""
         try:
-            return True, await self._run(fn)
+            return True, await self.run_read(fn)
         except sqlite3.OperationalError as exc:
             if not _is_locked(exc):
                 raise
@@ -222,7 +235,9 @@ class SearchService:
         roots = await asyncio.to_thread(self._available)
         names = frozenset(f.name for f in roots)
         if names == self._watched and self._watcher_task is not None:
-            return
+            if not self._watcher_task.done():
+                return
+            log.warning("search watcher restarted: the previous task had ended")
         await self._stop_watcher()
         self._watched = names
         if not roots:
@@ -318,7 +333,11 @@ class SearchService:
         if self._stopping or not self.enabled or self._lock.locked():
             return None
         if not self.documents_enabled:
-            await self._run_transient(lambda c: self._clear_flag(c), "reindex flag")
+            ok, flag = await self._run_transient(
+                lambda c: store.get_meta(c, "reindex_now") == "1", "reindex flag"
+            )
+            if ok and flag:
+                await self._run_transient(lambda c: self._clear_flag(c), "reindex flag")
             return None
 
         def read(conn: sqlite3.Connection) -> tuple[bool, int]:
@@ -330,8 +349,10 @@ class SearchService:
             return None
         flag, queued = state
         if flag:
-            await self._run_transient(lambda c: self._clear_flag(c), "reindex flag")
-            return await self._launch("full", wait=False)
+            launched = await self._launch("full", wait=False)
+            if launched:
+                await self._run_transient(lambda c: self._clear_flag(c), "reindex flag")
+            return launched
         if queued:
             return await self._launch("queue", wait=False)
         return None
@@ -357,13 +378,13 @@ class SearchService:
         return prefix + argv
 
     async def _launch(self, mode: str, *, wait: bool) -> str | None:
-        if not self._indexer_available or self._config_path is None:
+        if not self._indexer_available or self._refused or self._config_path is None:
             return None
         if not wait and self._lock.locked():
             return None
         await self._lock.acquire()
         try:
-            if self._stopping:
+            if self._stopping or self._refused:
                 self._lock.release()
                 return None
             try:
@@ -399,10 +420,10 @@ class SearchService:
                         proc.kill()
                     code = await proc.wait()
             if code == 3:
-                if not self._refused_logged:
-                    self._refused_logged = True
+                if not self._refused:
+                    self._refused = True
                     log.warning("search indexer refused: search.yml changed, restart the service")
-            elif code:
+            elif code and not (code == -15 and self._stopping):
                 log.warning("search indexer %s exited %s", mode, code)
         finally:
             self._proc = self._mode = None

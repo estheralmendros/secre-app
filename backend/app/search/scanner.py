@@ -64,7 +64,7 @@ def is_ignored(rel: str, patterns: tuple[str, ...]) -> bool:
     return False
 
 
-def _excluded(parts: tuple[str, ...] | list[str], patterns: tuple[str, ...]) -> bool:
+def excluded(parts: tuple[str, ...] | list[str], patterns: tuple[str, ...]) -> bool:
     """Hidden component, or any prefix of the path (every ancestor directory included) ignored."""
     if any(part.startswith(".") for part in parts):
         return True
@@ -83,7 +83,7 @@ def _make_entry(
     root_real: str,
 ) -> ScanEntry | None:
     """The shared per-file rules. ``parts`` are the components of the path relative to the folder."""
-    if _excluded(parts, folder.ignore):
+    if excluded(parts, folder.ignore):
         return None
     kind = kind_for(abspath, extensions)
     if kind is None:
@@ -93,7 +93,11 @@ def _make_entry(
         rel.encode("utf-8")
         st = os.lstat(abspath)
         if stat.S_ISLNK(st.st_mode):
-            if not _inside(os.path.realpath(abspath), root_real):
+            real = os.path.realpath(abspath)
+            if not _inside(real, root_real):
+                return None
+            target = Path(os.path.relpath(real, root_real)).parts
+            if excluded(target, folder.ignore):  # e.g. x.md -> .git/notes.md
                 return None
             st = os.stat(abspath)
         if not stat.S_ISREG(st.st_mode):
@@ -126,7 +130,7 @@ def walk_root(
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=onerror):
         rel_dir = Path(os.path.relpath(dirpath, root)).as_posix()
         prefix = () if rel_dir == "." else tuple(rel_dir.split("/"))
-        dirnames[:] = sorted(d for d in dirnames if not _excluded((*prefix, d), folder.ignore))
+        dirnames[:] = sorted(d for d in dirnames if not excluded((*prefix, d), folder.ignore))
         for name in sorted(filenames):
             try:
                 name.encode("utf-8")

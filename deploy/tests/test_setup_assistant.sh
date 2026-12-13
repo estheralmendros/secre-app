@@ -389,7 +389,7 @@ check '[ "$RC" = 0 ]' && check '! grep -q "ReadOnlyPaths=" "$D"' && done_t
 
 t "search folders under or above a forbidden root are refused and no drop-in is written"
 ok=1
-for bad in /home/esther/docs /root/x /var/lib/assistant/x /etc/assistant /opt/bank/x /var/lib/bank /proc/1 /var /etc / /opt /run /var/lib /home; do
+for bad in /tmp/docs /tmp /var/tmp/x /home/esther/docs /root/x /var/lib/assistant/x /etc/assistant /opt/bank/x /var/lib/bank /proc/1 /var /etc / /opt /run /var/lib /home; do
   reset_env
   search_yml "folders:" "  - name: bad" "    path: $bad"
   run
@@ -403,10 +403,47 @@ mkdir -p "$R/srv/docs" "$R/opt/bank/x"
 if ln -s "$R/opt/bank/x" "$R/srv/docs/link" 2>/dev/null && [ -L "$R/srv/docs/link" ]; then
   search_yml "folders:" "  - name: link" "    path: /srv/docs/link"
   run
-  check '[ "$RC" != 0 ]' && check '[ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ]' && done_t
+  check '[ "$RC" != 0 ]' && check '[ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ]' &&
+  check 'grep -qF "(apunta a /opt/bank/x)" <<<"$OUT"' && done_t
 else
   echo "skip  $NAME (symlinks not available here)"
 fi
+
+t "a forbidden root that is itself a symlink: a folder under its target is refused"
+mkdir -p "$R/srv/vault/sub" "$R/opt"
+if ln -s "$R/srv/vault" "$R/opt/bank" 2>/dev/null && [ -L "$R/opt/bank" ]; then
+  search_yml "folders:" "  - name: v" "    path: /srv/vault/sub"
+  run
+  check '[ "$RC" != 0 ]' && check '[ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ]' &&
+  check 'grep -q "Carpeta de b.squeda no permitida: /srv/vault/sub" <<<"$OUT"' && done_t
+else
+  echo "skip  $NAME (symlinks not available here)"
+fi
+
+t "search folders: path: lines that are not the block form (relative, space, flow mapping) are refused"
+ok=1
+for bad in "    path: docs" "    path: /srv/a b" "  - {name: x, path: /srv/x}"; do
+  reset_env
+  mkdir -p "$R/srv/x"
+  search_yml "folders:" "$bad"
+  run
+  { [ "$RC" != 0 ] && [ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ] &&
+    grep -q "Carpeta de b.squeda no permitida" <<<"$OUT"; } || { ok=0; failed "[$bad] accepted"; }
+done
+[ "$ok" = 1 ] && done_t
+
+t "search.yml: an existing edited file is kept byte-identical, chown/chmod only"
+run
+printf 'folders:\n  - name: n\n    path: /srv/docs/notas\n' > "$R/etc/assistant/search.yml"
+mkdir -p "$R/srv/docs/notas"
+before="$(md5sum < "$R/etc/assistant/search.yml")"
+: > "$CALLS"
+run
+check '[ "$RC" = 0 ]' && check '[ "$before" = "$(md5sum < "$R/etc/assistant/search.yml")" ]' &&
+check 'called "chown root:assistant $R/etc/assistant/search.yml"' &&
+check 'called "chmod 640 $R/etc/assistant/search.yml"' &&
+check '! grep -q "search.yml.example" "$CALLS"' &&
+check '! grep -q "search.yml created" <<<"$OUT"' && done_t
 
 t "a missing search folder only warns (exit 0) and findmnt is not called for it"
 search_yml "folders:" "  - name: gone" "    path: /mnt/gone/docs"

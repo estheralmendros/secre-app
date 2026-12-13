@@ -136,3 +136,17 @@ def test_reconcile_leaves_assistant_db_untouched(conn, sconn, settings):
 def test_apply_rejects_unknown_kind(sconn):
     with pytest.raises(ValueError):
         reconcile.apply(sconn, "doc", [], NOW)
+
+
+def test_email_and_event_text_has_no_snippet_markers(conn, sconn):
+    add_email(conn, 1, subject="Fac\x02tura\x03 luz", name="An\x02a", addr="ana@x.es")
+    add_event(conn, title="Den\x03tista", location="Ca\x02lle", attendees=("b\x02@x.es",))
+    run(conn, sconn)
+    rows = sconn.execute(
+        "SELECT d.title, f.title, f.content, f.meta FROM docs d JOIN docs_fts f ON f.rowid = d.id"
+    )
+    for row in rows:
+        assert not any(c in "".join(row) for c in "\x02\x03")
+    (hit,) = hits(sconn, "factura", "email")
+    assert hit.title == "Factura luz"
+    assert [h.title for h in hits(sconn, "dentista", "event")] == ["Dentista"]

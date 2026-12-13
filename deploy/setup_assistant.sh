@@ -127,7 +127,8 @@ set_env_if_empty ASSISTANT_TAILSCALE_LOGINS "$LOGINS"
 echo "ASSISTANT_PUBLIC_URL=$(env_value ASSISTANT_PUBLIC_URL)"
 echo "ASSISTANT_TAILSCALE_LOGINS=$(env_value ASSISTANT_TAILSCALE_LOGINS)"
 # Config files (email accounts, calendar, search): created from the example only when absent, otherwise only
-# chown/chmod; the content is never read or printed.
+# chown/chmod. The secret files (email, calendar) are never read or printed; search.yml is parsed for its
+# path: lines only (step 7).
 ensure_secret_file() {
   local dest="$1" example="$2" label="$3"
   if [ ! -f "$dest" ]; then
@@ -252,11 +253,17 @@ fi
 # in_forbidden <path>: 0 when the path is, is under, or is an ancestor of a root the assistant must never
 # read (same rule as path_allowed in app/search/config.py).
 in_forbidden() {
-  local p="$1" f
+  local p="$1" f r v
   [ "$p" = / ] && return 0
-  for f in /home /root /run/user /var/lib/assistant /etc/assistant "/opt/$FINANCE" "/etc/$FINANCE" "/var/lib/$FINANCE" /proc /sys /dev; do
-    case "$p" in "$f" | "$f"/*) return 0 ;; esac
-    case "$f" in "$p"/*) return 0 ;; esac
+  for f in /home /root /run/user /var/lib/assistant /etc/assistant "/opt/$FINANCE" "/etc/$FINANCE" "/var/lib/$FINANCE" /proc /sys /dev /tmp /var/tmp; do
+    r=""
+    # A forbidden root that is itself a symlink: compare against where it really points too.
+    if [ -e "$R$f" ]; then r="$(readlink -f "$R$f")"; r="${r#"$R"}"; fi
+    for v in "$f" "$r"; do
+      [ -n "$v" ] || continue
+      case "$p" in "$v" | "$v"/*) return 0 ;; esac
+      case "$v" in "$p"/*) return 0 ;; esac
+    done
   done
   return 1
 }
@@ -267,7 +274,7 @@ search_paths() {
   re="^[[:space:]]*(-[[:space:]]+)?path:[[:space:]]*[\"']?(/[A-Za-z0-9._/-]+)[\"']?[[:space:]]*(#.*)?\$"
   # A live path: line the strict pattern does not match (such as "/" or a path with a space) is refused too:
   # the loader would reject it and the service would not start.
-  { grep -E '^[[:space:]]*(-[[:space:]]+)?path:' "$file" 2>/dev/null || true; } | while IFS= read -r p; do
+  { grep -E '^[^#]*(^|[^A-Za-z0-9_])path:' "$file" 2>/dev/null || true; } | while IFS= read -r p; do
     grep -Eq "$re" <<<"$p" || die "Carpeta de búsqueda no permitida: $(sed -E 's/^.*path:[[:space:]]*//' <<<"$p")"
   done || exit 1   # errexit is not inherited by $(...): fail explicitly
   { sed -nE "s|$re|\2|p" "$file" 2>/dev/null || true; } | while IFS= read -r p; do

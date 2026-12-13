@@ -21,6 +21,7 @@ DOCX_MAX_XML_MB = 50
 DOCX_MAX_RATIO = 200
 DOCX_CORE_MAX = 1024 * 1024
 _CHUNK = 64 * 1024
+_BOMS = (b"\xff\xfe", b"\xfe\xff")
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _DC_TITLE = "{http://purl.org/dc/elements/1.1/}title"
 
@@ -40,10 +41,25 @@ class ExtractError(Exception):
     """Unreadable or malformed file. Message is short English, no file content (<= 200 chars)."""
 
 
+class ExtractTimeout(TimeoutError):
+    """Raised by the indexer's per-file alarm; ``extract`` lets it through untouched."""
+
+
+def strip_control(text: str) -> str:
+    """Remove the control characters (they would collide with the snippet markers)."""
+    return _CONTROL_RE.sub("", text)
+
+
 def kind_for(path: Path, extensions: frozenset[str]) -> str | None:
-    """Lowercased suffix without the dot -> kind, only for configured extensions; else None."""
+    """Lowercased suffix without the dot -> kind, only for configured extensions; else None.
+
+    ``md`` in the configuration means the Markdown kind, so it also covers the ``.markdown`` suffix.
+    """
     ext = path.suffix.lower().lstrip(".")
-    return EXT_KIND.get(ext) if ext in extensions else None
+    kind = EXT_KIND.get(ext)
+    if kind is None:
+        return None
+    return kind if ext in extensions or (kind == "md" and "md" in extensions) else None
 
 
 def _clean(text: str) -> str:
@@ -61,12 +77,24 @@ def _cap(text: str, limits: Limits) -> tuple[str, bool]:
 
 
 def _title(value: str | None, path: Path) -> str:
-    title = " ".join((value or "").split())[:TITLE_MAX].strip()
-    return title or path.name
+    title = " ".join(_CONTROL_RE.sub("", value or "").split())[:TITLE_MAX].strip()
+    return title or " ".join(_CONTROL_RE.sub("", path.name).split()) or path.name
 
 
 def _failure(exc: BaseException) -> ExtractError:
     return ExtractError(f"{type(exc).__name__}: {str(exc)[:150]}")
+
+
+def _lines(text: str):
+    """Lazily yield the lines of ``text`` (no copy of the whole text)."""
+    pos, end = 0, len(text)
+    while pos <= end:
+        nl = text.find("\n", pos)
+        if nl == -1:
+            yield text[pos:]
+            return
+        yield text[pos:nl]
+        pos = nl + 1
 
 
 def _read_text(path: Path, limits: Limits) -> str:
@@ -84,7 +112,7 @@ def _read_text(path: Path, limits: Limits) -> str:
 def _md_title(text: str) -> str | None:
     fenced = False
     seen = 0
-    for line in text.split("\n"):
+    for line in _lines(text):
         stripped = line.strip()
         if not stripped:
             continue
@@ -134,7 +162,7 @@ def _extract_pdf(path: Path, limits: Limits) -> Extracted:
     if isinstance(meta_title, str) and meta_title.strip():
         title = meta_title
     else:
-        title = next((ln.strip() for ln in text.split("\n") if ln.strip()), None)
+        title = next((ln.strip() for ln in _lines(text) if ln.strip()), None)
     text, cut = _cap(text, limits)
     return Extracted(_title(title, path), text, skipped or cut)
 
@@ -142,10 +170,15 @@ def _extract_pdf(path: Path, limits: Limits) -> Extracted:
 def _read_member(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int):
     """Yield the member in 64 KiB chunks, refusing a DTD and counting the bytes really read."""
     seen = 0
+    tail = b""
     with zf.open(info) as fh:
         while chunk := fh.read(_CHUNK):
-            if seen == 0 and (b"<!DOCTYPE" in chunk[:4096] or b"<!ENTITY" in chunk[:4096]):
+            if b"\x00" in chunk or (seen == 0 and chunk.startswith(_BOMS)):
+                raise ExtractError("docx with DTD or non-UTF-8 XML")  # UTF-16/32 would hide the markers
+            window = tail + chunk
+            if b"<!DOCTYPE" in window or b"<!ENTITY" in window:
                 raise ExtractError("docx with DTD")
+            tail = chunk[-8:]
             seen += len(chunk)
             if seen > max_bytes:
                 raise ExtractError("docx too large")
@@ -227,20 +260,8 @@ def extract(path: Path, kind: str, limits: Limits) -> Extracted:
             return _extract_pdf(path, limits)
         if kind == "docx":
             return _extract_docx(path, limits)
-    except ExtractError:
+    except (ExtractError, ExtractTimeout, MemoryError):
         raise
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        RecursionError,
-        ET.ParseError,
-        zipfile.BadZipFile,
-    ) as exc:
+    except Exception as exc:  # zlib.error, RuntimeError (encrypted zip), pypdf and builtin errors, ...
         raise _failure(exc) from None
-    except Exception as exc:  # pypdf.errors.PyPdfError and friends, without importing pypdf eagerly
-        if type(exc).__module__.split(".")[0] == "pypdf":
-            raise _failure(exc) from None
-        raise
     raise ExtractError(f"unknown kind {kind[:20]!r}")
