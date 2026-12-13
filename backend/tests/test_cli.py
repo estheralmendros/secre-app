@@ -1,11 +1,20 @@
+import asyncio
+import datetime as dt
 import hashlib
 import json
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
 from app import auth, cli, db
+from app.search import config as search_config
+from app.search import store
+from app.search.config import load_search_config
+from app.search.service import SearchService
+from app.search.store import DocRow
 from tests.conftest import LOGIN, FakeClock
+from tests.test_search_service import FakeSpawn
 
 
 @pytest.fixture
@@ -364,3 +373,193 @@ def test_calendar_auth_requires_client_secret(no_assistant_env):
 
 def test_calendar_auth_is_in_the_module_docstring():
     assert "calendar-auth" in cli.__doc__
+
+
+# --- search-status / search-reindex (specs/local-search/prd4.md section 3) ---------------------------------
+
+
+@pytest.fixture
+def search_env(env, tmp_path, monkeypatch):
+    """A search.yml with three folders (one available, one unmounted, one never indexed) and its search.db."""
+    monkeypatch.setattr(search_config, "_well_formed", lambda path: True)
+    notas = tmp_path / "notas"
+    notas.mkdir()
+    (notas / "a.md").write_text("x")
+    cfg = tmp_path / "search.yml"
+    cfg.write_text(
+        "folders:\n"
+        f"  - name: notas\n    path: {notas.as_posix()}\n"
+        "  - name: trabajo\n    path: /mnt/usb/trabajo\n"
+        "  - name: nuevo\n    path: /mnt/usb/nuevo\n"
+    )
+    monkeypatch.setenv("ASSISTANT_SEARCH_CONFIG", str(cfg))
+    monkeypatch.setenv("ASSISTANT_SEARCH_DB", str(tmp_path / "search.db"))
+    return SimpleNamespace(cfg=cfg, db=tmp_path / "search.db", notas=notas)
+
+
+def seed_search(se, clock):
+    conn = store.open_search_db(se.db)
+    now = clock()
+    try:
+        with db.transaction(conn):
+            for i in range(1180):
+                store.upsert_doc(
+                    conn,
+                    DocRow("doc", f"notas/{i}.md", f"n{i}", "", "", None, root="notas", path=f"{i}.md"),
+                    now,
+                )
+            for i, status in enumerate(["name_only"] * 40 + ["too_large"] * 10 + ["error"] * 4):
+                store.upsert_doc(
+                    conn,
+                    DocRow(
+                        "doc", f"notas/s{i}", "s", "", "", None, root="notas", path=f"s{i}", status=status
+                    ),
+                    now,
+                )
+            for i in range(254):
+                store.upsert_doc(
+                    conn, DocRow("doc", f"trabajo/{i}", "t", "", "", None, root="trabajo", path=str(i)), now
+                )
+            conn.execute("UPDATE docs SET truncated = 1 WHERE id IN (SELECT id FROM docs LIMIT 7)")
+            for i in range(3210):
+                conn.execute(
+                    "INSERT INTO docs (kind, source_id, title, meta_json, indexed_at) VALUES "
+                    "('email', ?, 't', '{}', 'x')",
+                    (str(i),),
+                )
+            for i in range(412):
+                conn.execute(
+                    "INSERT INTO docs (kind, source_id, title, meta_json, indexed_at) VALUES "
+                    "('event', ?, 't', '{}', 'x')",
+                    (str(i),),
+                )
+            store.set_meta(conn, "indexed_roots", json.dumps(["notas", "trabajo"]))
+            store.set_meta(conn, "last_reconcile_at", "2026-12-13T09:55:00Z")
+        run = store.start_run(conn, "night", dt.datetime(2026, 12, 13, 1, 30, tzinfo=dt.UTC))
+        store.finish_run(conn, run, now, "ok", files_seen=9, files_indexed=12, files_removed=3, errors=1)
+    finally:
+        conn.close()
+
+
+def squash(text):
+    return [" ".join(line.split()) for line in text.splitlines()]
+
+
+def test_search_status_golden_output(search_env, clock, capsys):
+    seed_search(search_env, clock)
+    assert cli.main(["search-status"]) == 0
+    lines = squash(capsys.readouterr().out)
+    notas = search_env.notas.as_posix()
+    assert lines == [
+        "Búsqueda: activa (FTS5 disponible)",
+        "Documentos: 1.488 (ok 1.434, solo nombre 40, demasiado grandes 10, errores 4; recortados 7)",
+        "Correos: 3.210 · Eventos: 412 · En cola: 0",
+        "Carpetas:",
+        f"notas {notas} disponible 1.234 documentos",
+        "trabajo /mnt/usb/trabajo NO disponible 254 documentos (se conservan)",
+        "nuevo /mnt/usb/nuevo NO disponible pendiente de la primera indexación nocturna",
+        "Última noche: 2026-12-13T01:30:00Z, ok (12 indexados, 3 eliminados, 1 error)",
+        "Última conciliación: 2026-12-13T09:55:00Z",
+        "Reindexado completo pendiente: no",
+    ]
+
+
+def test_search_status_numbers_use_dot_thousands_and_singular_plurals():
+    assert cli._num(0) == "0" and cli._num(1234567) == "1.234.567"
+    assert (
+        cli._plural(1, "error", "errores") == "1 error" and cli._plural(2, "error", "errores") == "2 errores"
+    )
+
+
+def test_search_status_pending_reindex_and_never_run(search_env, clock, capsys):
+    conn = store.open_search_db(search_env.db)
+    with db.transaction(conn):
+        store.set_meta(conn, "full_reindex", "1")
+    conn.close()
+    assert cli.main(["search-status"]) == 0
+    out = capsys.readouterr().out
+    assert "Última noche: ninguna todavía" in out
+    assert "Última conciliación: nunca" in out
+    assert "Reindexado completo pendiente: sí" in out
+
+
+def test_search_status_without_a_search_file(env, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ASSISTANT_SEARCH_DB", str(tmp_path / "search.db"))
+    monkeypatch.delenv("ASSISTANT_SEARCH_CONFIG", raising=False)
+    monkeypatch.setattr("app.config.DEFAULT_SEARCH_CONFIG", "/nonexistent/search.yml")
+    assert cli.main(["search-status"]) == 0
+    lines = squash(capsys.readouterr().out)
+    assert lines[0] == "Búsqueda: activa (FTS5 disponible)"
+    shown = cli._settings().search_config_path.as_posix()  # anchored on Windows (D:/...)
+    assert lines[1] == f"Documentos: desactivados (no hay {shown})"
+    assert lines[2] == "Correos: 0 · Eventos: 0 · En cola: 0"
+    assert "Carpetas:" not in lines
+
+
+def test_search_commands_without_fts5_exit_1_on_stderr(search_env, monkeypatch, capsys):
+    monkeypatch.setattr(store, "fts5_available", lambda: False)
+    for argv in (["search-status"], ["search-reindex"]):
+        assert cli.main(argv) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err.strip() == "La búsqueda no está disponible: este SQLite no tiene FTS5."
+
+
+def meta(se, key):
+    c = sqlite3.connect(se.db)
+    try:
+        row = c.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+    finally:
+        c.close()
+
+
+def test_search_reindex_schedules_the_next_night_run(search_env, capsys):
+    assert cli.main(["search-reindex"]) == 0
+    assert capsys.readouterr().out.strip() == (
+        "Reindexado completo programado para la próxima ventana nocturna (30 2 * * *, hora de Madrid)."
+    )
+    assert meta(search_env, "full_reindex") == "1" and meta(search_env, "reindex_now") is None
+
+
+def test_search_reindex_now_sets_the_flag_and_a_drain_starts_a_full_run(search_env, clock, capsys):
+    assert cli.main(["search-reindex", "--now"]) == 0
+    assert capsys.readouterr().out.strip() == (
+        "Reindexado completo solicitado: el servicio lo empezará en menos de un minuto "
+        "(consulta el avance con search-status)."
+    )
+    assert meta(search_env, "reindex_now") == "1" and meta(search_env, "full_reindex") is None
+    config = load_search_config(search_env.cfg, explicit=True)
+    spawn = FakeSpawn()
+
+    async def run():
+        svc = SearchService(
+            config, db_path=search_env.db, config_path=search_env.cfg, clock=clock, spawn=spawn
+        )
+        await svc.start()
+        try:
+            return await svc.drain(clock())
+        finally:
+            await svc.stop()
+
+    assert asyncio.run(run()) == "full"
+    assert spawn.modes() == ["full"]
+
+
+def test_search_reindex_without_documents_exits_1(env, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ASSISTANT_SEARCH_DB", str(tmp_path / "search.db"))
+    monkeypatch.setattr("app.config.DEFAULT_SEARCH_CONFIG", "/nonexistent/search.yml")
+    assert cli.main(["search-reindex"]) == 1
+    shown = cli._settings().search_config_path.as_posix()
+    assert capsys.readouterr().err.strip() == f"No hay carpetas configuradas en {shown}."
+    assert not (tmp_path / "search.db").exists()
+
+
+def test_help_lists_both_search_commands_in_spanish(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "search-status" in out and "Estado del índice de búsqueda" in out
+    assert "search-reindex" in out and "Reindexa todos los documentos" in out
+    assert "search-status" in cli.__doc__ and "search-reindex" in cli.__doc__

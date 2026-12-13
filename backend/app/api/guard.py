@@ -7,6 +7,9 @@ For every HTTP request and WebSocket upgrade:
 3. ``POST /api/v1/auth/pair`` and ``/ws`` skip the token and the rate limit (``/ws`` authenticates with its
    first message, see ws.py, which also writes that connection's access log row).
 4. Anything else needs ``Authorization: Bearer <token>`` of an active device, else 401 UNAUTHORIZED.
+   Exception: ``GET /api/v1/search/files/<id>`` without an Authorization header but with ``sig`` in the
+   query authenticates through a signed link (``app.search.links``); the signature is no credential
+   anywhere else.
 5. Per-device token bucket, else 429 RATE_LIMITED with Retry-After.
 6. A body over 256 KB gets 413 BODY_TOO_LARGE before it is read.
 7. The ``Device`` goes into ``scope["state"]["device"]`` (``deps.require_device``).
@@ -19,8 +22,10 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import math
+import re
 import sqlite3
 import time
+from urllib.parse import parse_qs
 
 from anyio import to_thread
 from fastapi import HTTPException
@@ -31,6 +36,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app import auth, db
 from app.api.deps import UNAUTHORIZED_MESSAGE, db_slot
 from app.api.errors import envelope
+from app.search import links
 from app.timeutil import iso_utc
 
 log = logging.getLogger(__name__)
@@ -42,6 +48,8 @@ MAX_BODY_BYTES = 256 * 1024
 FORBIDDEN_MESSAGE = "Acceso no permitido para esta identidad de Tailscale."
 RATE_LIMITED_MESSAGE = "Demasiadas peticiones. Inténtalo de nuevo en unos segundos."
 TOO_LARGE_MESSAGE = "La petición supera el tamaño máximo permitido"
+FILE_LINK_RE = re.compile(r"^/api/v1/search/files/([0-9]+)$")
+INVALID_LINK_MESSAGE = "El enlace del documento no es válido o ha caducado. Vuelve a buscar."
 
 
 def write_access_log(
@@ -131,11 +139,18 @@ class ApiGuardMiddleware:
             return
 
         if not (method == "POST" and path == PAIR_PATH):
-            token = _bearer(headers)
-            device = await self._lookup(app, token) if token else None
-            if device is None:
-                await refuse(401, "UNAUTHORIZED", UNAUTHORIZED_MESSAGE)
-                return
+            link = FILE_LINK_RE.match(path) if method == "GET" and "authorization" not in headers else None
+            if link is not None and "sig=" in scope.get("query_string", b"").decode("latin-1"):
+                device = await self._lookup_link(app, int(link.group(1)), scope, now)
+                if device is None:
+                    await refuse(401, "UNAUTHORIZED", INVALID_LINK_MESSAGE)
+                    return
+            else:
+                token = _bearer(headers)
+                device = await self._lookup(app, token) if token else None
+                if device is None:
+                    await refuse(401, "UNAUTHORIZED", UNAUTHORIZED_MESSAGE)
+                    return
             retry_after = app.state.rate_limiter.check(device.id, now)
             if retry_after > 0:
                 await refuse(
@@ -178,6 +193,25 @@ class ApiGuardMiddleware:
     async def _lookup(app, token: str) -> auth.Device | None:
         async with db_slot(app):
             return await to_thread.run_sync(ApiGuardMiddleware._lookup_sync, app, token)
+
+    @staticmethod
+    async def _lookup_link(app, doc_id: int, scope: Scope, now: dt.datetime) -> auth.Device | None:
+        """The device of a valid, unexpired signed document link, if it is still active."""
+        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        try:
+            device_id, exp = int(query["d"][0]), int(query["exp"][0])
+            sig = query["sig"][0]
+        except (KeyError, IndexError, ValueError):
+            return None
+        if not links.verify_file_link(app.state.file_link_key, doc_id, device_id, exp, sig, now):
+            return None
+        async with db_slot(app):
+            return await to_thread.run_sync(ApiGuardMiddleware._link_device_sync, app, device_id)
+
+    @staticmethod
+    def _link_device_sync(app, device_id: int) -> auth.Device | None:
+        with app.state.pool.connection() as conn:
+            return auth.get_device(conn, device_id) if auth.device_is_active(conn, device_id) else None
 
     @staticmethod
     def _lookup_sync(app, token: str) -> auth.Device | None:

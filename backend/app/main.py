@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import secrets
 import sqlite3
 
 import anyio
@@ -23,6 +24,7 @@ from app.api import health as health_api
 from app.api import lists as lists_api
 from app.api import rules as rules_api
 from app.api import runs as runs_api
+from app.api import search as search_api
 from app.api import ws as ws_api
 from app.api.deps import Clock, db_slot
 from app.api.errors import install_handlers
@@ -200,6 +202,7 @@ def create_app(
     # Replaced at startup; set here too for apps used without their lifespan.
     app.state.db_limiter = anyio.CapacityLimiter(app.state.pool.size)
     app.state.clock = clock or utcnow
+    app.state.file_link_key = secrets.token_bytes(32)  # signs document links; never stored or logged
     app.state.bus = EventBus()
     app.state.rate_limiter = auth.RateLimiter(settings.rate_per_minute, settings.rate_burst)
     app.state.pair_lockout = auth.PairLockout()
@@ -249,6 +252,7 @@ def create_app(
     app.include_router(email_api.status_router)
     app.include_router(email_api.inbox_router)
     app.include_router(calendar_api.router)
+    app.include_router(search_api.router)
     app.include_router(ws_api.router)
     return app
 
