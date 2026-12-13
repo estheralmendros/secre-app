@@ -3,6 +3,7 @@ import sqlite3
 import pytest
 
 from app import db
+from app.search import SEARCH_MIGRATIONS_DIR
 
 TABLES = {
     "devices",
@@ -223,3 +224,93 @@ def test_migrate_stamps_applied_at_in_utc_format(tmp_path):
     stamp = c.execute("SELECT applied_at FROM schema_migrations").fetchone()[0]
     assert len(stamp) == 20 and stamp.endswith("Z") and stamp[10] == "T"
     c.close()
+
+
+# --- search.db: the same machinery with its own migrations dir (specs/local-search/prd.md) -------------
+
+SEARCH_OBJECTS = {"docs", "docs_fts", "queue", "meta", "index_runs"}
+
+
+def test_search_migrations_dir_is_separate_and_has_0001():
+    assert SEARCH_MIGRATIONS_DIR != db.MIGRATIONS_DIR
+    assert [v for v, _ in db._migrations(SEARCH_MIGRATIONS_DIR)] == [1]
+    assert [v for v, _ in db._migrations()] == [1, 2, 3]
+
+
+def test_migrate_search_db_creates_the_five_objects(tmp_path):
+    c = db.connect(tmp_path / "search.db")
+    assert db.migrate(c, SEARCH_MIGRATIONS_DIR) == [1]
+    assert db.migrate(c, SEARCH_MIGRATIONS_DIR) == []
+    assert SEARCH_OBJECTS <= _tables(c)
+    assert db.schema_version(c) == 1
+    c.close()
+
+
+def test_migrating_assistant_db_is_unchanged_by_the_search_dir(tmp_path):
+    c = db.connect(tmp_path / "x.db")
+    assert db.migrate(c) == [1, 2, 3]
+    assert not SEARCH_OBJECTS & _tables(c)
+    c.close()
+
+
+def test_search_db_newer_than_known_is_refused(tmp_path):
+    path = tmp_path / "search.db"
+    c = db.connect(path)
+    db.migrate(c, SEARCH_MIGRATIONS_DIR)
+    c.execute("INSERT INTO schema_migrations VALUES (99, '2026-12-09T07:00:00Z')")
+    with pytest.raises(db.SchemaTooNewError) as exc:
+        db.migrate(c, SEARCH_MIGRATIONS_DIR)
+    assert (exc.value.found, exc.value.known) == (99, 1)
+    c.close()
+    with pytest.raises(db.SchemaTooNewError):
+        db.check_schema_file(path, migrations_dir=SEARCH_MIGRATIONS_DIR)
+
+
+@pytest.fixture
+def sconn(tmp_path):
+    c = db.connect(tmp_path / "search.db")
+    db.migrate(c, SEARCH_MIGRATIONS_DIR)
+    yield c
+    c.close()
+
+
+def _doc(c, **over):
+    row = {"kind": "doc", "source_id": "n/a.md", "root": "n", "path": "a.md", "indexed_at": TS} | over
+    c.execute(
+        f"INSERT INTO docs ({', '.join(row)}) VALUES ({db.placeholders(len(row))})", tuple(row.values())
+    )
+
+
+def test_docs_defaults_and_unique_kind_source(sconn):
+    _doc(sconn)
+    r = sconn.execute("SELECT status, truncated, meta_json, title FROM docs").fetchone()
+    assert tuple(r) == ("ok", 0, "{}", "")
+    with pytest.raises(sqlite3.IntegrityError):
+        _doc(sconn)
+    _doc(sconn, kind="email", source_id="n/a.md", root=None, path=None)  # same source id, other kind
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"kind": "note"},
+        {"status": "weird"},
+        {"truncated": 2},
+        {"root": None},  # doc without a root
+        {"path": None},
+        {"kind": "email", "source_id": "1"},  # non-doc with root and path
+    ],
+)
+def test_docs_check_constraints(sconn, over):
+    with pytest.raises(sqlite3.IntegrityError):
+        _doc(sconn, **over)
+
+
+def test_fts_uses_remove_diacritics_and_index_runs_check(sconn):
+    sconn.execute("INSERT INTO docs_fts (rowid, title, content, meta) VALUES (1, 'Reunión', '', '')")
+    assert sconn.execute("SELECT rowid FROM docs_fts WHERE docs_fts MATCH 'reunion'").fetchone()[0] == 1
+    with pytest.raises(sqlite3.IntegrityError):
+        sconn.execute("INSERT INTO index_runs (mode, started_at) VALUES ('weekly', ?)", (TS,))
+    with pytest.raises(sqlite3.IntegrityError):
+        sconn.execute("INSERT INTO index_runs (mode, started_at, outcome) VALUES ('night', ?, 'x')", (TS,))
+    sconn.execute("INSERT INTO index_runs (mode, started_at) VALUES ('night', ?)", (TS,))

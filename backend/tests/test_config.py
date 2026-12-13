@@ -227,3 +227,57 @@ def test_calendar_config_dataclass_default_means_disabled(tmp_path):
     s = Settings(db_path=tmp_path / "a.db", rules_dir=tmp_path / "r", tailscale_logins=("a@x.com",))
     assert s.calendar_config_path is None
     assert s.calendar_config_explicit is False
+
+
+# --- search config and search.db (specs/local-search/prd.md "Configuration") ----------------------------
+
+
+def test_search_config_default_path_is_not_explicit():
+    from app.config import DEFAULT_SEARCH_CONFIG, _anchored
+
+    assert DEFAULT_SEARCH_CONFIG == "/etc/assistant/search.yml"
+    for e in (env(), env(ASSISTANT_SEARCH_CONFIG=""), env(ASSISTANT_SEARCH_CONFIG="   ")):
+        s = Settings.from_env(e)
+        assert s.search_config_path == _anchored(Path("/etc/assistant/search.yml"))
+        assert s.search_config_explicit is False
+    if os.name == "posix":
+        assert Settings.from_env(env()).search_config_path == Path("/etc/assistant/search.yml")
+
+
+def test_search_config_set_is_explicit_and_relative_is_anchored(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    s = Settings.from_env(env(ASSISTANT_SEARCH_CONFIG="data/s.yml"))
+    assert s.search_config_path == BACKEND_DIR / "data" / "s.yml"
+    assert s.search_config_explicit is True
+    s = Settings.from_env(env(ASSISTANT_SEARCH_CONFIG=p("/x/s.yml")))
+    assert s.search_config_path == Path(p("/x/s.yml"))
+
+
+def test_search_dataclass_defaults(tmp_path):
+    s = Settings(db_path=tmp_path / "a.db", rules_dir=tmp_path / "r", tailscale_logins=("a@x.com",))
+    assert s.search_config_path is None
+    assert s.search_config_explicit is False
+    assert s.search_db_path == tmp_path / "search.db"
+
+
+def test_search_db_defaults_next_to_the_main_db():
+    s = Settings.from_env(env(ASSISTANT_DB_PATH=p("/var/lib/assistant/assistant.db")))
+    assert s.search_db_path == Path(p("/var/lib/assistant/search.db"))
+    s = Settings.from_env(
+        env(ASSISTANT_DB_PATH=p("/var/lib/assistant/assistant.db"), ASSISTANT_SEARCH_DB="  ")
+    )
+    assert s.search_db_path == Path(p("/var/lib/assistant/search.db"))
+
+
+def test_search_db_explicit_and_relative_is_anchored():
+    s = Settings.from_env(env(ASSISTANT_SEARCH_DB=p("/x/idx.db")))
+    assert s.search_db_path == Path(p("/x/idx.db"))
+    s = Settings.from_env(env(ASSISTANT_SEARCH_DB="data/idx.db"))
+    assert s.search_db_path == BACKEND_DIR / "data" / "idx.db"
+
+
+def test_search_db_equal_to_the_main_db_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="ASSISTANT_SEARCH_DB"):
+        Settings.from_env(env(ASSISTANT_DB_PATH=p("/x/a.db"), ASSISTANT_SEARCH_DB=p("/x/a.db")))
+    with pytest.raises(ValueError, match="ASSISTANT_SEARCH_DB"):
+        Settings.from_env(env(ASSISTANT_DB_PATH=p("/x/a.db"), ASSISTANT_SEARCH_DB=p("/x/sub/../a.db")))

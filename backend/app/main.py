@@ -38,6 +38,7 @@ from app.rules.registry import JobContext, Registry, default_registry
 from app.rules.runner import RuleRunner, mark_interrupted_runs
 from app.rules.wiring import make_on_change
 from app.scheduler import AssistantScheduler
+from app.search.config import load_search_config
 from app.timeutil import utcnow
 
 
@@ -70,6 +71,7 @@ def create_app(
     calendar_config = load_calendar_config(
         settings.calendar_config_path, explicit=settings.calendar_config_explicit
     )
+    search_config = load_search_config(settings.search_config_path, explicit=settings.search_config_explicit)
     try:
         # Checked before connect(), which would switch a restored copy to WAL.
         db.check_schema_file(settings.db_path)
@@ -178,6 +180,7 @@ def create_app(
     app.state.settings = settings
     app.state.email_accounts = email_accounts
     app.state.calendar_config = calendar_config
+    app.state.search_config = search_config
     app.state.calendar_transport = calendar_transport  # used by the lifespan's httpx client
     app.state.services = {}  # feature services for rule actions (ActionContext.services), e.g. "email"
     app.state.pool = db.ConnectionPool(settings.db_path, size=settings.db_pool_size)

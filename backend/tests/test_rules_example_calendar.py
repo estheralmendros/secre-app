@@ -11,7 +11,7 @@ from app.agenda.starting import event_data
 from app.rules.model import parse_rule
 from app.rules.registry import default_registry
 from app.rules.templates import build_context, render_params
-from tests.rules_helpers import EXAMPLES_DIR, event, madrid
+from tests.rules_helpers import EXAMPLE_IDS, EXAMPLES_DIR, event, madrid
 from tests.test_agenda_starting import up
 
 NAMES = ("calendario-resumen-manana", "calendario-reunion")
@@ -19,7 +19,7 @@ NAMES = ("calendario-resumen-manana", "calendario-reunion")
 
 def test_all_example_rules_load():
     files = sorted(EXAMPLES_DIR.glob("*.yml"))
-    assert len(files) == 9
+    assert len(files) == len(EXAMPLE_IDS)
     for f in files:
         parse_rule(f.read_text(encoding="utf-8"), f.name, default_registry())
 

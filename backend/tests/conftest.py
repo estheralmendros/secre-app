@@ -38,6 +38,7 @@ def settings(tmp_path) -> Settings:
     return Settings(
         db_path=tmp_path / "assistant.db",
         rules_dir=tmp_path / "rules",
+        search_db_path=tmp_path / "search.db",
         tailscale_logins=(LOGIN,),
         public_url="https://pi.tailnet.ts.net:8443",
         log_level="WARNING",

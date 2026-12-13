@@ -181,9 +181,10 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
-def _migrations() -> list[tuple[int, Path]]:
+def _migrations(directory: Path | None = None) -> list[tuple[int, Path]]:
+    # None = MIGRATIONS_DIR, looked up at call time (tests patch it)
     out = []
-    for p in sorted(MIGRATIONS_DIR.iterdir()):
+    for p in sorted((directory or MIGRATIONS_DIR).iterdir()):
         m = _MIGRATION_RE.match(p.name)
         if m:
             out.append((int(m.group(1)), p))
@@ -212,14 +213,14 @@ def schema_version(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()[0]
 
 
-def _check_version(conn: sqlite3.Connection) -> None:
-    known = max((v for v, _ in _migrations()), default=0)
+def _check_version(conn: sqlite3.Connection, migrations_dir: Path | None = None) -> None:
+    known = max((v for v, _ in _migrations(migrations_dir)), default=0)
     found = schema_version(conn)
     if found > known:
         raise SchemaTooNewError(found, known)
 
 
-def check_schema_file(path: str | Path) -> None:
+def check_schema_file(path: str | Path, migrations_dir: Path | None = None) -> None:
     """Raise SchemaTooNewError before connect() touches the file (connect() switches it to WAL).
 
     Uses a plain read-only-by-usage connection; a missing file is fine (nothing to check)."""
@@ -228,23 +229,23 @@ def check_schema_file(path: str | Path) -> None:
         return
     conn = sqlite3.connect(path)
     try:
-        _check_version(conn)
+        _check_version(conn, migrations_dir)
     finally:
         conn.close()
 
 
-def migrate(conn: sqlite3.Connection) -> list[int]:
+def migrate(conn: sqlite3.Connection, migrations_dir: Path | None = None) -> list[int]:
     """Apply pending migrations in order, each in its own transaction. Returns applied versions.
 
     Raises SchemaTooNewError, without changing anything, if the DB is newer than the code."""
-    _check_version(conn)
+    _check_version(conn, migrations_dir)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "
         "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
     )
     done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
     applied = []
-    for version, path in _migrations():
+    for version, path in _migrations(migrations_dir):
         if version in done:
             continue
         now = iso_utc(utcnow())

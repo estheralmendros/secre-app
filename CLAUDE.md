@@ -34,7 +34,7 @@ Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k
 CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | calendar-auth --client-secret <json>` (runs on the PC, needs no `ASSISTANT_*` variable)
 (others need `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
-pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars (incl. `ASSISTANT_EMAIL_ACCOUNTS`, `ASSISTANT_CALENDAR_CONFIG`): `backend/app/config.py`,
+pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars: `backend/app/config.py`,
 `deploy/assistant.env.example`.
 
 ## Layout
@@ -56,6 +56,7 @@ backend/app/
   rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
   api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin
+  search/        local search: config (search.yml); migrations/ of the separate search.db (own schema_migrations)
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only Google Calendar sync)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
 deploy/          assistant.service, hardening/, *.example (env, email-accounts, calendar), assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,

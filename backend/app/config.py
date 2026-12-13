@@ -1,7 +1,7 @@
 """Settings from environment variables (prd core-platform, "Configuration").
 
 Relative paths (ASSISTANT_DB_PATH, ASSISTANT_RULES_DIR, ASSISTANT_BACKUP_DIR, ASSISTANT_EMAIL_ACCOUNTS,
-ASSISTANT_CALENDAR_CONFIG)
+ASSISTANT_CALENDAR_CONFIG, ASSISTANT_SEARCH_CONFIG, ASSISTANT_SEARCH_DB)
 are anchored to ``backend/`` (BACKEND_DIR), never to the working directory. Bad values raise
 ``ValueError`` naming the variable: the service refuses to start.
 """
@@ -20,6 +20,7 @@ REPO_DIR = BACKEND_DIR.parent
 
 DEFAULT_EMAIL_ACCOUNTS = "/etc/assistant/email-accounts.yml"
 DEFAULT_CALENDAR_CONFIG = "/etc/assistant/calendar.yml"
+DEFAULT_SEARCH_CONFIG = "/etc/assistant/search.yml"
 MAX_DB_POOL_SIZE = 64
 MAX_RETENTION_DAYS = 3650
 MAX_RATE_PER_MINUTE = 6000
@@ -80,6 +81,9 @@ class Settings:
     email_accounts_explicit: bool = False  # True when ASSISTANT_EMAIL_ACCOUNTS was set: unreadable = error
     calendar_config_path: Path | None = None  # None: calendar disabled (the default of tests)
     calendar_config_explicit: bool = False  # True when ASSISTANT_CALENDAR_CONFIG was set
+    search_config_path: Path | None = None  # None: documents disabled (the default of tests)
+    search_config_explicit: bool = False  # True when ASSISTANT_SEARCH_CONFIG was set
+    search_db_path: Path | None = None  # None -> <dir of db_path>/search.db
 
     def __post_init__(self) -> None:
         logins = tuple(login.strip().lower() for login in self.tailscale_logins if login.strip())
@@ -103,6 +107,15 @@ class Settings:
             object.__setattr__(self, "email_accounts_path", _anchored(Path(self.email_accounts_path)))
         if self.calendar_config_path is not None:
             object.__setattr__(self, "calendar_config_path", _anchored(Path(self.calendar_config_path)))
+        if self.search_config_path is not None:
+            object.__setattr__(self, "search_config_path", _anchored(Path(self.search_config_path)))
+        search_db = db_path.parent / "search.db" if self.search_db_path is None else Path(self.search_db_path)
+        search_db = _anchored(search_db)
+        if os.path.normcase(os.path.normpath(search_db)) == os.path.normcase(os.path.normpath(db_path)):
+            raise ValueError(
+                f"ASSISTANT_SEARCH_DB must not be the same file as ASSISTANT_DB_PATH ({db_path})"
+            )
+        object.__setattr__(self, "search_db_path", search_db)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -114,6 +127,8 @@ class Settings:
         backup_dir = env.get("ASSISTANT_BACKUP_DIR", "").strip()
         email_accounts = env.get("ASSISTANT_EMAIL_ACCOUNTS", "").strip()
         calendar_config = env.get("ASSISTANT_CALENDAR_CONFIG", "").strip()
+        search_config = env.get("ASSISTANT_SEARCH_CONFIG", "").strip()
+        search_db = env.get("ASSISTANT_SEARCH_DB", "").strip()
         return cls(
             db_path=Path(env.get("ASSISTANT_DB_PATH") or "/var/lib/assistant/assistant.db"),
             rules_dir=Path(env.get("ASSISTANT_RULES_DIR") or "/var/lib/assistant/rules"),
@@ -136,4 +151,7 @@ class Settings:
             email_accounts_explicit=bool(email_accounts),
             calendar_config_path=Path(calendar_config or DEFAULT_CALENDAR_CONFIG),
             calendar_config_explicit=bool(calendar_config),
+            search_config_path=Path(search_config or DEFAULT_SEARCH_CONFIG),
+            search_config_explicit=bool(search_config),
+            search_db_path=Path(search_db) if search_db else None,
         )
