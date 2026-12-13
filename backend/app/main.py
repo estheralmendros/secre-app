@@ -38,7 +38,9 @@ from app.rules.registry import JobContext, Registry, default_registry
 from app.rules.runner import RuleRunner, mark_interrupted_runs
 from app.rules.wiring import make_on_change
 from app.scheduler import AssistantScheduler
-from app.search.config import load_search_config
+from app.search.config import DEFAULT_NIGHT_CRON, load_search_config
+from app.search.plugin import register_night_job
+from app.search.service import SearchService
 from app.timeutil import utcnow
 
 
@@ -104,6 +106,7 @@ def create_app(
         watcher: asyncio.Task | None = None
         email_service: EmailService | None = None
         calendar_service: CalendarService | None = None
+        search_service: SearchService | None = None
         calendar_http: httpx.AsyncClient | None = None
         try:  # starts right after the first resource exists: a startup failure releases everything too
             app.state.loop = asyncio.get_running_loop()
@@ -121,6 +124,13 @@ def create_app(
                 http=calendar_http,
             )
             app.state.services["calendar"] = calendar_service
+            search_service = SearchService(
+                app.state.search_config,
+                db_path=settings.search_db_path,
+                config_path=settings.search_config_path,
+                clock=app.state.clock,
+            )
+            app.state.services["search"] = search_service
             app.state.ruleset_hooks.append(calendar_service.on_ruleset)
             await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
             await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
@@ -147,6 +157,7 @@ def create_app(
                 await calendar_service.start()  # the first sync runs in a task: startup never waits
             else:
                 logging.getLogger(__name__).info("calendar disabled")
+            await search_service.start()  # never raises: no FTS5 or a bad search.db leaves it disabled
             watcher = asyncio.create_task(app.state.rules.watch())
             yield
         finally:
@@ -159,6 +170,8 @@ def create_app(
                 await calendar_service.stop()
                 with contextlib.suppress(ValueError):  # a second cycle must not find the old hook
                     app.state.ruleset_hooks.remove(calendar_service.on_ruleset)
+            if search_service is not None:  # before the scheduler: its _stopping guard blocks late jobs
+                await search_service.stop()
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
@@ -196,6 +209,7 @@ def create_app(
     app.state.ntfy_http = build_notifier(app)
     # Rules: the registry is built once; plugins of later features register into it before this point.
     app.state.registry = registry or default_registry()
+    register_night_job(app.state.registry, search_config.night_cron if search_config else DEFAULT_NIGHT_CRON)
     app.state.loop = None  # set by the lifespan; RuleStore.on_change needs it
     app.state.ruleset = RuleSet()  # last snapshot applied on the loop (apply_ruleset)
     app.state.ruleset_hooks = []  # async callables(RuleSet) run by apply_ruleset, e.g. scheduler.rebuild

@@ -56,7 +56,7 @@ backend/app/
   rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
   api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin
-  search/        local search: config (search.yml), extract (md/txt/pdf/docx), query (FTS5 MATCH), store (search.db: upsert, two-phase search, runs); migrations/ of the separate search.db
+  search/        local search: config (search.yml), scanner, extract, query, store (search.db), indexer (niced subprocess), reconcile (mail/events), watcher, service (SearchService: own `slot()` limiter for search.db, never main `db_slot`), plugin (jobs); migrations/ of search.db
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only Google Calendar sync)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
 deploy/          assistant.service, hardening/, *.example (env, email-accounts, calendar), assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,

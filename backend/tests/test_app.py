@@ -222,3 +222,93 @@ def test_a_startup_failure_still_releases_every_resource(app, monkeypatch):
     assert app.state.ntfy_http.is_closed
     consumers = [t for t in tasks if t.get_coro().__name__ == "run"]
     assert consumers and all(t.done() for t in consumers)
+
+
+# --- local search wiring ----------------------------------------------------------------------------------
+
+
+def test_search_without_a_file_starts_with_documents_off(app, client):
+    assert client.get("/api/health").status_code == 200
+    svc = app.state.services["search"]
+    assert svc.documents_enabled is False and svc.enabled is True
+    assert svc.status().watcher is False
+    assert app.state.search_config is None
+
+
+def test_search_night_job_has_the_default_cron_without_a_config(app):
+    from app.search.config import DEFAULT_NIGHT_CRON
+
+    spec = app.state.registry.jobs["search:night"]
+    assert spec.cron == DEFAULT_NIGHT_CRON and spec.catch_up is False
+    assert app.state.registry.jobs["search:reconcile"].every_s == 300
+    assert app.state.registry.jobs["search:queue"].every_s == 60
+
+
+def search_settings(settings, tmp_path, cron="15 3 * * *"):
+    folder = tmp_path / "docs"
+    folder.mkdir(exist_ok=True)
+    (folder / "a.md").write_text("hola", encoding="utf-8")
+    path = tmp_path / "search.yml"
+    path.write_text(f"folders:\n  - name: notas\n    path: {folder.as_posix()}\nnight_cron: '{cron}'\n")
+    return dataclasses.replace(settings, search_config_path=path), folder
+
+
+@pytest.fixture
+def posix_paths(monkeypatch):
+    from app.search import config as search_config
+
+    monkeypatch.setattr(search_config, "_well_formed", lambda path: True)
+
+
+def test_search_night_job_uses_the_configured_cron(settings, tmp_path, clock, posix_paths):
+    s, _ = search_settings(settings, tmp_path)
+    app = create_app(s, clock=clock)
+    assert app.state.registry.jobs["search:night"].cron == "15 3 * * *"
+    assert app.state.registry.jobs["search:night"].catch_up is False
+
+
+def test_two_lifespan_cycles_leave_one_watcher_and_no_subprocess(settings, tmp_path, clock, posix_paths):
+    s, _ = search_settings(settings, tmp_path)
+    app = create_app(s, clock=clock)
+    seen = []
+    for _ in range(2):
+        with TestClient(app, headers={"Tailscale-User-Login": LOGIN}):
+            svc = app.state.services["search"]
+            assert svc.enabled and svc.documents_enabled and svc.status().watcher is True
+            seen.append(svc)
+    first, second = seen
+    assert first is not second
+    for svc in seen:
+        assert svc.status().watcher is False and svc.status().indexer_running is None
+        assert svc._watcher_task is None and svc._proc is None and svc.enabled is False
+
+
+def test_a_missing_fts5_does_not_stop_the_app(settings, clock, monkeypatch):
+    from app.search import store
+
+    monkeypatch.setattr(store, "fts5_available", lambda: False)
+    app = create_app(settings, clock=clock)
+    with TestClient(app, headers={"Tailscale-User-Login": LOGIN}) as c:
+        assert c.get("/api/health").status_code == 200
+        assert app.state.services["search"].enabled is False
+
+
+def test_search_service_stops_before_the_scheduler_shuts_down(app, monkeypatch):
+    order = []
+    orig = app.state.scheduler.shutdown
+
+    async def shutdown():
+        order.append("scheduler")
+        await orig()
+
+    monkeypatch.setattr(app.state.scheduler, "shutdown", shutdown)
+    with TestClient(app, headers={"Tailscale-User-Login": LOGIN}):
+        svc = app.state.services["search"]
+        orig_stop = svc.stop
+
+        async def stop():
+            order.append("search")
+            await orig_stop()
+
+        svc.stop = stop
+    assert order == ["search", "scheduler"]
