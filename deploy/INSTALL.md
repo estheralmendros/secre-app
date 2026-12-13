@@ -53,6 +53,15 @@ If step 3 happens first, the service still starts and stays healthy: an unreadab
 path means "email disabled" and the journal shows a WARNING asking to re-run `setup_assistant.sh`. Email turns
 on after steps 2 and 4.
 
+## Upgrading to the local-search version
+
+1. `make deploy` (or `deploy.ps1`) with the new `deploy/`; copy it to the root-owned checkout on the Pi too.
+2. Run `sudo bash setup_assistant.sh`: it creates `/etc/assistant/search.yml` from the example (search of
+   documents stays off; mail and events search works already).
+3. Edit it (see "Local search"): `sudoedit /etc/assistant/search.yml`.
+4. Re-run `sudo bash setup_assistant.sh` to render the folders into `ReadOnlyPaths=`.
+5. `sudo systemctl restart assistant`.
+
 ## Email accounts
 
 The accounts live in `/etc/assistant/email-accounts.yml` (`root:assistant`, mode 640; the deploy user cannot
@@ -130,6 +139,42 @@ created from the example by `setup_assistant.sh`). A missing or fully commented 
 12. **Turning it off**: comment out the file's content (or delete the file) and restart; revoke the access at
     myaccount.google.com/permissions if it is not coming back.
 
+## Local search
+
+Full-text search over documents (md, txt, pdf, docx) in folders you choose, plus your mail and events. The
+settings live in `/etc/assistant/search.yml` (`root:assistant`, mode 640; created from the example by
+`setup_assistant.sh`). A missing or fully commented file means document search is off.
+
+1. **Choose folders outside `/home`** (e.g. `/srv/docs/<name>` on the SD card, or a USB disk under
+   `/mnt/usb`). The files may be owned by the deploy user; `assistant` only needs read access:
+   `sudo chgrp -R assistant /srv/docs && sudo chmod -R g+rX /srv/docs` (or world-readable). Never point
+   it at `/home`; to keep notes edited from the PC, sync them into the folder (e.g. `rsync`).
+2. **Edit** `sudoedit /etc/assistant/search.yml`: uncomment `folders:` and add one entry per folder.
+3. **Re-render the sandbox**: copy `deploy/` to the root-owned checkout and run `sudo bash
+   setup_assistant.sh` (adds the folders to `ReadOnlyPaths=`, warns about unreadable or missing ones),
+   then `sudo systemctl restart assistant`. A file with an error makes the service refuse to start; the
+   journal names the file and key.
+4. **First index**: happens in the next night window (`night_cron`, 02:30 by default). To start it now:
+   `sudo assistant-cli search-reindex --now` (heavy: niced, but avoid doing it during finance-app jobs).
+   Follow it with `sudo assistant-cli search-status` or `GET /api/v1/search/status`.
+5. **Mail and events** are indexed automatically within 5 minutes of the first start; no setup.
+6. **Searching**: `GET /api/v1/search?q=...` with the phone token; syntax: words (prefix, accents and
+   case ignored; words of 1-2 letters match exactly), `"exact phrase"`, `-excluded`. Open a document
+   with the hit's `url`: a link signed for your device, valid 15 minutes, that a browser or another app
+   can open without the token (search again when it expires; restarting the service also expires it).
+7. **Voice/rule search**: copy the example `sudo install -o assistant -g assistant -m 600
+   /opt/assistant/rules.example/search-voice.yml /var/lib/assistant/rules/` (existing Pi: the rules dir
+   is not seeded again). The phone posts `{"type": "voice.search", "data": {"q": "<text>"}}` as an event;
+   read `GET /api/v1/runs?rule=search-voice`, then set `dry_run: false`.
+8. **Unplugged disk**: its documents stay in the index (findable, not downloadable) until it is back; the
+   watcher picks the folder up again within 5 minutes of mounting. Restart the service after mounting if
+   you want the `ReadOnlyPaths=` bind applied to the new mount.
+9. **Backups and restore**: `search.db` is NOT in the backup. After a restore, `sudo rm -f
+   /var/lib/assistant/search.db*` (optional) and restart: mail/events return within 5 minutes, documents
+   at the next night run or with `search-reindex --now`.
+10. **Turning it off**: comment out `folders:` and restart (mail/event search keeps working); delete
+    `search.db*` to free the space.
+
 ## Deploying
 
 `bash deploy/deploy.sh <pi-host>` (Linux/macOS/Git Bash; `SKIP_CHECKS=1` skips lint and tests) or
@@ -143,6 +188,7 @@ whether the service is stopped or unhealthy, with the journal command and the sn
 
 The email accounts file is not part of the backup: see "Email accounts", item 8.
 The calendar file is not part of the backup either: see "Calendar (Google)", item 11.
+The search index (`search.db`) is not either; it is rebuilt: see "Local search", item 9.
 
 1. Stop the service: `sudo systemctl stop assistant`.
 2. Restore the files. From a backup, decrypt it on the PC in an empty directory:

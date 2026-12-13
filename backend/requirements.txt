@@ -9,5 +9,6 @@ httpx==0.28.1
 segno==1.6.1
 regex==2024.11.6
 aioimaplib==2.0.3
+pypdf==7.3.1
 # Windows has no system IANA time-zone database: zoneinfo needs it for Europe/Madrid (timeutil.MADRID).
 tzdata==2026.5; sys_platform == "win32"

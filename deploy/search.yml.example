@@ -1,0 +1,24 @@
+# /etc/assistant/search.yml - root:assistant, mode 640. Created by setup_assistant.sh.
+# Búsqueda local: carpetas de documentos que el asistente indexa (solo lectura).
+# Sin contenido (todo comentado) solo se buscan correos y eventos. Tras editar las carpetas:
+#   sudo bash setup_assistant.sh   (actualiza el sandbox)   y   sudo systemctl restart assistant
+# Las rutas: absolutas, solo letras, cifras, . _ - y /, nunca bajo /home, /root, /var/lib/assistant,
+# /etc/assistant ni las carpetas de la app de finanzas. El usuario 'assistant' debe poder leerlas.
+# La primera indexación de una carpeta se hace por la noche; para no esperar:
+#   sudo assistant-cli search-reindex --now
+# Guía: deploy/INSTALL.md, "Local search".
+#
+# folders:
+#   - name: notas                     # a-z, 0-9, _ y -; se muestra en los resultados
+#     path: /srv/docs/notas
+#     ignore: ["borradores/*", "*.tmp", "~$*"]
+#   - name: trabajo
+#     path: /mnt/usb/trabajo
+# extensions: [md, markdown, txt, pdf, docx]
+# limits:
+#   max_file_mb: 20                   # mayores: solo por nombre
+#   max_text_kb: 1024                 # texto máximo por fichero
+#   pdf_max_pages: 200
+#   live_max_mb: 2                    # cambios hasta este tamaño se indexan al momento; el resto, de noche
+#   indexer_as_mb: 256                # memoria virtual máxima del indexador (ver search-status si hay "out of memory")
+# night_cron: "30 2 * * *"            # ventana nocturna (hora de Madrid)

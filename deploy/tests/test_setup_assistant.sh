@@ -74,8 +74,12 @@ quiet curl 'out=""; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; don
 # A listener exists only while the fake ntfy service is running (package install does NOT start it).
 quiet ss '[ -e "$STATE/ntfy_running" ] || exit 0
 if [ -n "${FAKE_NTFY_PUBLIC:-}" ]; then echo "LISTEN 0 100 0.0.0.0:8002 0.0.0.0:*"; else echo "LISTEN 0 100 127.0.0.1:8002 0.0.0.0:*"; fi'
-quiet findmnt 'echo "$MNT"'
-quiet systemd-escape 'echo "mnt-backup.mount"'
+# findmnt -n -o TARGET --target <path>: fails on a missing path (like the real one); /mnt/usb for paths under it.
+fake findmnt 'p="$5"; [ -e "$p" ] || exit 1
+case "$p" in *mnt/usb*) echo /mnt/usb ;; */mnt/backup*) echo "$MNT" ;; *) echo / ;; esac'
+quiet systemd-escape 'case "${!#}" in /mnt/usb) echo "mnt-usb.mount" ;; *) echo "mnt-backup.mount" ;; esac'
+# runuser -u assistant -- test -r <p> -a -x <p>: unreadable when FAKE_UNREADABLE is set.
+fake runuser '[ -z "${FAKE_UNREADABLE:-}" ]'
 # stat -c '%U:%G %a' <path> reports the owner/mode of /etc/assistant ($FAKE_ETC_STAT); stat -c %d <path> the device.
 quiet stat 'if [ "$2" = "%U:%G %a" ]; then echo "${FAKE_ETC_STAT:-root:assistant 750}"; exit 0; fi
 p="$3"; if [ "${p#"$R"}" = /var/lib/assistant ] || [ -n "${FAKE_SAME_FS:-}" ]; then echo 1; else echo 2; fi'
@@ -95,7 +99,7 @@ reset_env() {
   : > "$CALLS"
   printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_CODENAME=bookworm\nID=debian\n' > "$R/etc/os-release"
   printf '%s' "$TS_JSON" > "$STATE/ts.json"
-  unset FAKE_PYVER FAKE_VISUDO FAKE_NTFY_PUBLIC FAKE_SAME_FS FAKE_ETC_STAT ASSISTANT_LOGINS SUDO_USER
+  unset FAKE_PYVER FAKE_VISUDO FAKE_NTFY_PUBLIC FAKE_SAME_FS FAKE_ETC_STAT FAKE_UNREADABLE ASSISTANT_LOGINS SUDO_USER
   export DEPLOY_USER=pi MNT="$WORK/mnt"
 }
 run() {   # run: stdout+stderr in $OUT, exit code in $RC
@@ -328,6 +332,97 @@ run
 D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
 check '[ "$RC" = 0 ]' && check 'grep -qxF "ReadWritePaths=/var/lib/assistant -$WORK/mnt/backup" "$D"' &&
 { set_env ASSISTANT_BACKUP_DIR "/mnt/a\&b c"; run; check '[ "$RC" != 0 ]'; } && done_t
+
+t "search.yml: created from the example (root:assistant 640, identical); no ReadOnlyPaths line in the drop-in"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' &&
+check 'grep -qx "install -o root -g assistant -m 640 $DEPLOY/search.yml.example $R/etc/assistant/search.yml" "$CALLS"' &&
+check 'cmp -s "$DEPLOY/search.yml.example" "$R/etc/assistant/search.yml"' &&
+check 'grep -q "search.yml created from the example" <<<"$OUT"' &&
+check 'grep -q "^==> 4/9 .*search.yml" <<<"$OUT"' &&
+check '! grep -q "ReadOnlyPaths=" "$D"' && check '! grep -q "@SEARCH_RO@" "$D"' && check '! grep -q "^After=" "$D"' &&
+check 'grep -q "search.yml (b" <<<"$OUT"' && done_t
+
+search_yml() { mkdir -p "$R/etc/assistant"; printf '%s\n' "$@" > "$R/etc/assistant/search.yml"; }
+two_folders() {
+  mkdir -p "$R/srv/docs/notas" "$R/mnt/usb/trabajo"
+  search_yml "folders:" "  - name: notas" "    path: /srv/docs/notas" "    ignore: [\"*.tmp\"]" \
+    "  - name: trabajo" "    path: \"/mnt/usb/trabajo\"   # usb"
+}
+
+t "search folders: ReadOnlyPaths=-<p1> -<p2> and After=<mount unit>; re-run is stable"
+two_folders
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check '[ "$(grep -c "^ReadOnlyPaths=" "$D")" = 1 ]' &&
+check 'grep -qxF "ReadOnlyPaths=-/srv/docs/notas -/mnt/usb/trabajo" "$D"' &&
+check 'grep -qx "After=mnt-usb.mount" "$D"' && check '[ "$(grep -c "^After=" "$D")" = 1 ]' &&
+check 'grep -qx "ReadWritePaths=/var/lib/assistant" "$D"' &&
+{ h1="$(tree_hash)"; run; [ "$h1" = "$(tree_hash)" ]; } && done_t
+
+t "search folders + backup dir: one [Unit] section with both After= lines, both path lines (single render)"
+two_folders
+mkdir -p "$R/etc/assistant"; cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_BACKUP_DIR "$WORK/mnt/backup"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check 'grep -qxF "ReadWritePaths=/var/lib/assistant -$WORK/mnt/backup" "$D"' &&
+check 'grep -qxF "ReadOnlyPaths=-/srv/docs/notas -/mnt/usb/trabajo" "$D"' &&
+check '[ "$(grep -c "^\[Unit\]" "$D")" = 1 ]' &&
+check 'grep -qx "After=mnt-backup.mount" "$D"' && check 'grep -qx "After=mnt-usb.mount" "$D"' && done_t
+
+t "search folders + backup dir on the same mount: After= appears once"
+two_folders
+mkdir -p "$R/etc/assistant" "$WORK/mnt/usb/backup"; cp "$DEPLOY/assistant.env.example" "$envfile"
+set_env ASSISTANT_BACKUP_DIR "$WORK/mnt/usb/backup"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check '[ "$(grep -c "^After=mnt-usb.mount" "$D")" = 1 ]' &&
+check '[ "$(grep -c "^After=" "$D")" = 1 ]' && done_t
+
+t "search folders: commented path lines are ignored"
+search_yml "# folders:" "#   - name: x" "#     path: /home/x" "# path: /etc"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check '! grep -q "ReadOnlyPaths=" "$D"' && done_t
+
+t "search folders under or above a forbidden root are refused and no drop-in is written"
+ok=1
+for bad in /home/esther/docs /root/x /var/lib/assistant/x /etc/assistant /opt/bank/x /var/lib/bank /proc/1 /var /etc / /opt /run /var/lib /home; do
+  reset_env
+  search_yml "folders:" "  - name: bad" "    path: $bad"
+  run
+  { [ "$RC" != 0 ] && [ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ] &&
+    grep -q "Carpeta de b.squeda no permitida: $bad" <<<"$OUT"; } || { ok=0; failed "$bad accepted"; }
+done
+[ "$ok" = 1 ] && done_t
+
+t "an existing search folder that is a symlink into a forbidden root is refused"
+mkdir -p "$R/srv/docs" "$R/opt/bank/x"
+if ln -s "$R/opt/bank/x" "$R/srv/docs/link" 2>/dev/null && [ -L "$R/srv/docs/link" ]; then
+  search_yml "folders:" "  - name: link" "    path: /srv/docs/link"
+  run
+  check '[ "$RC" != 0 ]' && check '[ ! -e "$R/etc/systemd/system/assistant.service.d/hardening.conf" ]' && done_t
+else
+  echo "skip  $NAME (symlinks not available here)"
+fi
+
+t "a missing search folder only warns (exit 0) and findmnt is not called for it"
+search_yml "folders:" "  - name: gone" "    path: /mnt/gone/docs"
+run
+D="$R/etc/systemd/system/assistant.service.d/hardening.conf"
+check '[ "$RC" = 0 ]' && check 'grep -q "La carpeta de b.squeda /mnt/gone/docs no existe" <<<"$OUT"' &&
+check '! grep -q "^findmnt .*gone" "$CALLS"' && check 'grep -qxF "ReadOnlyPaths=-/mnt/gone/docs" "$D"' &&
+check '! grep -q "^After=" "$D"' && done_t
+
+t "an unreadable search folder warns that assistant cannot read it (no permission change)"
+mkdir -p "$R/srv/docs/notas"
+search_yml "folders:" "  - name: notas" "    path: /srv/docs/notas"
+export FAKE_UNREADABLE=1
+run
+check '[ "$RC" = 0 ]' && check 'grep -q "El usuario assistant no puede leer /srv/docs/notas: revisa los permisos" <<<"$OUT"' &&
+check 'grep -q "^runuser -u assistant -- test -r .*srv/docs/notas -a -x .*srv/docs/notas" "$CALLS"' && done_t
 
 t "packages are not reinstalled on a re-run"
 run

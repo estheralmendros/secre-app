@@ -256,3 +256,32 @@ def test_create_app_with_a_missing_explicit_file_raises(settings, tmp_path):
     s = dataclasses.replace(settings, search_config_path=tmp_path / "nope.yml", search_config_explicit=True)
     with pytest.raises(SearchConfigError):
         create_app(s)
+
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "deploy" / "search.yml.example"
+
+
+def _uncommented(text: str) -> str:
+    """The example with the ``# `` prefix removed from the key lines (everything after the header prose)."""
+    head, sep, keys = text.partition("\n#\n")
+    assert sep, "header and key lines are separated by a bare '#' line"
+    return "\n".join(line[2:] if line.startswith("# ") else line for line in keys.splitlines()) + "\n"
+
+
+def test_search_yml_example_is_disabled_as_shipped(tmp_path):
+    target = tmp_path / "search.yml"
+    target.write_bytes(EXAMPLE.read_bytes())
+    assert load_search_config(target, explicit=True) is None
+
+
+def test_search_yml_example_uncommented_is_valid(tmp_path):
+    text = _uncommented(EXAMPLE.read_text(encoding="utf-8"))
+    target = tmp_path / "search.yml"
+    target.write_text(text, encoding="utf-8")
+    cfg = load_search_config(target, explicit=True)
+    assert cfg is not None
+    assert [f.name for f in cfg.folders] == ["notas", "trabajo"]
+    assert cfg.folders[0].ignore == ("borradores/*", "*.tmp", "~$*")
+    assert cfg.extensions == frozenset(DEFAULT_EXTENSIONS)
+    assert cfg.limits == Limits()
+    assert cfg.night_cron == DEFAULT_NIGHT_CRON

@@ -1,18 +1,18 @@
 # CLAUDE.md
 
 Personal assistant service ("Asistente", Spanish UI/messages): a FastAPI + SQLite event bus, YAML rules engine,
-scheduler, ntfy/WebSocket notifications, pairing and encrypted backups. Runs on the same
+scheduler, ntfy/WebSocket notifications, pairing, encrypted backups. Runs on the same
 Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (:8443 API, :8444 ntfy), as a
 fully separate app (own user, dirs, DB, unit). Features plug in through the rules registry.
 
 **This is a local-only personal repo:** no git remotes (`git remote -v` is empty). Never push, never create
 PRs. Specs (git-ignored) live in `specs/{core-platform,email-triage,calendar,local-search}/`: `prd.md` shared
-context/config/DB/API, `prd2.md` rules engine (core-platform), `prd3.md` deployment + validation checklist
-(core-platform), `implementation-notes.md` what was built and every PRD deviation.
+context/config/DB/API, `prd2.md` rules engine (core-platform), `prd3.md` deployment + checklist
+(core-platform), local-search has prd..prd5, `implementation-notes.md` what was built and PRD deviations.
 
 **Version**: `version.txt` is the single source; `backend/app/__init__.py` reads it into `__version__`
 (`GET /api/health`; `remote_deploy.sh` installs it). A bump edits `version.txt` and adds a
-`CHANGELOG.md` entry (`## X.Y.Z`); `backend/tests/test_version.py` enforces it.
+`CHANGELOG.md` entry (`## X.Y.Z`); `test_version.py` enforces it.
 
 ## Commands (repo root; GNU make + Git Bash on Windows, venv at `backend/.venv` with `Scripts/` or `bin/`)
 
@@ -21,15 +21,15 @@ context/config/DB/API, `prd2.md` rules engine (core-platform), `prd3.md` deploym
 | `make install` | venv with the first Python >= 3.11 (override `PYTHON=`), `pip install -c backend/constraints.txt -r requirements.txt -r requirements-dev.txt` |
 | `make dev` | uvicorn `--reload` on 127.0.0.1:8001; DB and rules in `backend/data/`, dev login `dev@example.com`, public URL `https://localhost:8443` |
 | `make test` | `test-backend` (`pytest backend/tests`) + `test-deploy` |
-| `make test-deploy` | `bash -n` on every `deploy/**/*.sh`, shellcheck if installed, every `deploy/tests/test_*.sh` |
+| `make test-deploy` | `bash -n` on `deploy/**/*.sh`, shellcheck if installed, every `deploy/tests/test_*.sh` |
 | `make lint` / `make format` | `ruff check` + `ruff format --check` / `ruff format` + `ruff check --fix` |
-| `make deploy` | `test` + `lint`, then `deploy/deploy.sh` (rsync to the Pi, then `remote_deploy.sh`: install, snapshot, migrate, restart, health poll) |
-| `.\deploy\deploy.ps1 -PiHost <pi> [-SkipChecks]` | PowerShell twin of `make deploy` (ASCII only, PS 5.1); `test_deploy_clients.sh` keeps both in step |
+| `make deploy` | `test` + `lint`, then `deploy/deploy.sh` (rsync, then `remote_deploy.sh`: install, snapshot, migrate, restart, health poll) |
+| `.\deploy\deploy.ps1 -PiHost <pi> [-SkipChecks]` | PowerShell twin of `make deploy` (ASCII, PS 5.1); `test_deploy_clients.sh` keeps both in step |
 | `make test-pi-compat` | optional (docker): backend tests on Python 3.11 + SQLite 3.40; not part of `make test` |
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout` (`bin/` on Linux).
-CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | search-status | search-reindex [--now] | calendar-auth --client-secret <json>` (`calendar-auth` runs on the PC, needs no `ASSISTANT_*` variable)
-(others need `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`). On the Pi: `sudo assistant-cli <same>`.
+CLI (dev): `cd backend && .venv/Scripts/python -m app.cli pair --name my-phone | devices | revoke <id|name> | migrate | backup | lists [name] | snapshot [--if-exists] <path> | search-status | search-reindex [--now] | calendar-auth --client-secret <json>` (`calendar-auth` runs on the PC, no `ASSISTANT_*` needed)
+(others need `ASSISTANT_DB_PATH`, `ASSISTANT_RULES_DIR`, `ASSISTANT_TAILSCALE_LOGINS`; `pair` also `ASSISTANT_PUBLIC_URL`; search also `ASSISTANT_SEARCH_CONFIG`, `ASSISTANT_SEARCH_DB`). On the Pi: `sudo assistant-cli <same>`.
 Every request needs the `Tailscale-User-Login` header (set by `tailscale serve`) and, except `/api/health` and
 pairing, `Authorization: Bearer <token>` from `POST /api/v1/auth/pair`. All env vars: `backend/app/config.py`,
 `deploy/assistant.env.example`.
@@ -50,13 +50,13 @@ backend/app/
   scheduler.py   AssistantScheduler: rule:<id> jobs, register_job, startup catch-up
   backup.py      snapshot, run_backup (age-encrypted), rotate; builtin_jobs.py = backup/prune jobs
   cli.py         python -m app.cli
-  rules/         model (grammar), registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
+  rules/         model, registry, conditions, templates, engine (pure); loader, runner, wiring (I/O); actions/ notify, webhook, rule_toggle
   api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar, search
   mail/          accounts, imap (aioimaplib seam), parse, classifier, connector, mailbox, service, store, digest, plugin
   search/        config (search.yml), scanner, extract, query, store (search.db), indexer (niced subprocess), reconcile, watcher, links (signed doc links), service (own `slot()` limiter for search.db, never main `db_slot`), plugin (jobs, `search.run`); migrations/
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only calendar sync)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
-deploy/          assistant.service, hardening/, *.example (env, email-accounts, calendar), assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
+deploy/          assistant.service, hardening/, *.example (env, email-accounts, calendar, search.yml), assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands)
 ```
 
@@ -76,24 +76,24 @@ deploy/          assistant.service, hardening/, *.example (env, email-accounts, 
   takes `now` as a parameter. Never hold a cursor past the request.
 - The `events` table belongs to the calendar feature (`app/agenda/`): other features may read it, never create or write it. Single user, many devices.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
-  Ruff: line length 110, `py311`. Runtime deps: exactly the 11 packages of `requirements.txt`
+  Ruff: line length 110, `py311`. Runtime deps: exactly the 12 packages of `requirements.txt`
   (pinned with their closure in `constraints.txt`, plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`
   adds a win32-only `tzdata`; regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
+- The search index `search.db` is a separate, rebuildable SQLite file (own migrations in `app/search/migrations/`,
+  not in backups); search reads `emails`/`events` and never writes `assistant.db`.
 
 ## Extending (for later features)
 
 - **Trigger / condition / action / context / job**: write a module with `register(registry)` calling
   `registry.register_trigger|register_condition|register_condition_key|register_context|register_action|register_job`
-  (see `rules/actions/notify.py`) and call it from `default_registry()` in `rules/registry.py` at the marked
-  spot. Names match `^[a-z][a-z0-9_]*$` (triggers/actions may be dotted, e.g. `email.received`). Add pure
+  (see `rules/actions/notify.py`) and call it from `default_registry()` (`rules/registry.py`). Names match `^[a-z][a-z0-9_]*$` (triggers/actions may be dotted, e.g. `email.received`). Add pure
   unit tests next to `test_rules_registry.py`. Events from a feature enter via `EventBus.publish`.
-  Triggers may take parameters (`calendar.event_starting`: `validate` + `match`); jobs reach feature services
-  through `JobContext.services`.
+  Triggers may take parameters (`calendar.event_starting`: `validate` + `match`); jobs reach services via `JobContext.services`.
 - Actions reach feature services via `ctx.services[<name>]` and the DB via `ctx.pool` + `ctx.db_slot`; feature
   services are registered in `app.state.services`.
 - **Migration**: add `backend/app/migrations/000N_name.sql` (next number, never edit an applied one); it is
-  applied once on startup and by `assistant-cli migrate`. Other features never create or write the `events` table (owned by `app/agenda/`).
+  applied once on startup and by `assistant-cli migrate`.
 
 ## Rule grammar (summary; full spec in `specs/core-platform/prd2.md` sections 1-2)
 
@@ -101,7 +101,7 @@ One file `<rules_dir>/<id>.yml` per rule: `id` (= file stem), `description`, `en
 (-1000..1000), `stop`, `when` (trigger: an event type, or `schedule: {cron, timezone}`), optional `if` tree
 (`all` / `any` / `not` with `in_list`, `matches`, time/day keys), `then` (non-empty list of single-key actions:
 `notify`, `webhook`, `rule.enable`, `rule.disable`, plus registered ones). Strings are sandboxed Jinja. Unknown keys
-make a rule invalid; the loader keeps the last valid version and reloads live. Example: `rules.example/`.
+make a rule invalid; the loader keeps the last valid version, reloads live. Examples: `rules.example/`.
 
 ## Hard rules (never violate)
 
@@ -113,17 +113,16 @@ make a rule invalid; the loader keeps the last valid version and reloads live. E
   only in `/etc/assistant/email-accounts.yml`.
 - The calendar is read-only (scope `calendar.readonly`): never create, edit or delete events; its secrets only in
   `/etc/assistant/calendar.yml`.
+- Search folders are read-only for the assistant and never under `/home`; never index email bodies.
 - Never edit or read `D:\proyectos\bank` from here except as a read-only reference.
 
 ## Restore a backup
 
 Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`), stop the service, copy
-`assistant.db` (mode 600) + `rules/` over `/var/lib/assistant/`, delete `-wal`/`-shm`, `sudo assistant-cli migrate`,
-start. Steps: `deploy/INSTALL.md`. Email/calendar secret files are not in the backup.
+`assistant.db` (600) + `rules/` over `/var/lib/assistant/`, delete `-wal`/`-shm`, `sudo assistant-cli migrate`, start. Email/calendar secret files and `search.db` (rebuilt) are not in the backup.
 
 ## Testing approach
 
-Strict TDD: failing test first. Backend tests use a temp SQLite file per test (migrated), a `TestClient`, an
-injected `FakeClock` and `respx`; `test_ws_real_server.py` runs a real uvicorn subprocess; rules grammar/engine
-are pure unit tests. Deploy scripts are tested by `deploy/tests/test_*.sh` with fake `ssh`/`systemctl` on PATH.
+Strict TDD: failing test first. Backend tests use a migrated temp SQLite file per test, a `TestClient`, an
+injected `FakeClock` and `respx`; `test_ws_real_server.py` runs a real uvicorn subprocess; rules/engine are pure. Deploy scripts are tested by `deploy/tests/test_*.sh` with fake `ssh`/`systemctl` on PATH.
 The `prd3.md` validation checklist is run by hand on the real Pi.

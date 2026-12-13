@@ -2,7 +2,7 @@
 # One-time (idempotent) host setup for the assistant. Run on the Pi from the deploy account:
 #   sudo bash setup_assistant.sh
 #   sudo DEPLOY_USER=<user> [ASSISTANT_LOGINS=<a@b,...>] bash setup_assistant.sh   (e.g. when running as root)
-# Expects assistant.service, assistant.env.example, email-accounts.yml.example, calendar.yml.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
+# Expects assistant.service, assistant.env.example, email-accounts.yml.example, calendar.yml.example, search.yml.example, assistant-cli.sh, hardening/ and ntfy/ next to this script.
 # Every step checks before it acts and prints "==> step" then "ok (already done)" or the actions it took ("  + ...").
 # It touches only the assistant's own files and the ntfy package; it does not start the assistant (the first
 # deploy does). ASSISTANT_SETUP_ROOT prefixes every absolute path (tests only).
@@ -21,6 +21,7 @@ step() { echo "==> $*"; ACTED=0; }
 act() { echo "  + $*"; ACTED=1; }
 end_step() { if [ "$ACTED" = 0 ]; then echo "ok (already done)"; fi; }
 die() { echo "$*" >&2; exit 1; }
+warn() { echo "  ! $*" >&2; }   # non-fatal
 
 # put <mode> <src> <dst>: install a root-owned file only when it differs from what is there.
 put() {
@@ -112,7 +113,7 @@ fi
 install -d -o root -g assistant -m 750 "$R/etc/assistant"
 end_step
 
-step "4/9 Configuration /etc/assistant (assistant.env, email-accounts.yml, calendar.yml)"
+step "4/9 Configuration /etc/assistant (assistant.env, email-accounts.yml, calendar.yml, search.yml)"
 if [ ! -f "$ENV_FILE" ]; then
   install -o root -g root -m 600 "$HERE/assistant.env.example" "$ENV_FILE"
   act "created from assistant.env.example"
@@ -125,7 +126,7 @@ set_env_if_empty ASSISTANT_PUBLIC_URL "https://$TS_DNS:8443"
 set_env_if_empty ASSISTANT_TAILSCALE_LOGINS "$LOGINS"
 echo "ASSISTANT_PUBLIC_URL=$(env_value ASSISTANT_PUBLIC_URL)"
 echo "ASSISTANT_TAILSCALE_LOGINS=$(env_value ASSISTANT_TAILSCALE_LOGINS)"
-# Secret files (email accounts, calendar): created from the example only when absent, otherwise only
+# Config files (email accounts, calendar, search): created from the example only when absent, otherwise only
 # chown/chmod; the content is never read or printed.
 ensure_secret_file() {
   local dest="$1" example="$2" label="$3"
@@ -139,6 +140,7 @@ ensure_secret_file() {
 }
 ensure_secret_file "$R/etc/assistant/email-accounts.yml" email-accounts.yml.example email-accounts.yml
 ensure_secret_file "$R/etc/assistant/calendar.yml" calendar.yml.example calendar.yml
+ensure_secret_file "$R/etc/assistant/search.yml" search.yml.example search.yml
 end_step
 
 step "5/9 ntfy (official apt repository, listening on 127.0.0.1:8002 only)"
@@ -228,7 +230,7 @@ end_step
 step "7/9 Unit, sandbox drop-in, assistant-cli, sudoers"
 BACKUP_DIR="$(env_value ASSISTANT_BACKUP_DIR)"
 BACKUP_DIR="${BACKUP_DIR%/}"
-DROPIN="$(sed 's/ @BACKUP_RW@$//' "$HERE/hardening/assistant.service.d-hardening.conf")"
+AFTER_UNITS=""   # .mount units for After= (ordering only: the service still starts without the disk)
 if [ -n "$BACKUP_DIR" ]; then
   # The path is rendered with sed into a systemd unit: only plain path characters are allowed.
   if ! printf '%s\n' "$BACKUP_DIR" | grep -Eq '^/[A-Za-z0-9._/-]+$'; then
@@ -244,9 +246,69 @@ if [ -n "$BACKUP_DIR" ]; then
     die "ASSISTANT_BACKUP_DIR ($BACKUP_DIR) esta en el mismo sistema de ficheros que /var/lib/assistant: usa otro disco"
   fi
   MOUNT_POINT="$(findmnt -n -o TARGET --target "$BACKUP_DIR")"
-  MOUNT_UNIT="$(systemd-escape --path --suffix=mount "$MOUNT_POINT")"
-  DROPIN="$(sed "s|@BACKUP_RW@|-$BACKUP_DIR|" "$HERE/hardening/assistant.service.d-hardening.conf")"
-  DROPIN="$DROPIN"$'\n\n[Unit]\n'"After=$MOUNT_UNIT"   # ordering only: the service still starts without the disk
+  AFTER_UNITS="$(systemd-escape --path --suffix=mount "$MOUNT_POINT")"
+fi
+
+# in_forbidden <path>: 0 when the path is, is under, or is an ancestor of a root the assistant must never
+# read (same rule as path_allowed in app/search/config.py).
+in_forbidden() {
+  local p="$1" f
+  [ "$p" = / ] && return 0
+  for f in /home /root /run/user /var/lib/assistant /etc/assistant "/opt/$FINANCE" "/etc/$FINANCE" "/var/lib/$FINANCE" /proc /sys /dev; do
+    case "$p" in "$f" | "$f"/*) return 0 ;; esac
+    case "$f" in "$p"/*) return 0 ;; esac
+  done
+  return 1
+}
+# search_paths: validates the folders of search.yml; prints "P <path>" per folder and "U <unit>" per
+# mount to order after. Runs in a subshell ($(...)): die/warn reach the terminal, die aborts setup.
+search_paths() {
+  local file="$R/etc/assistant/search.yml" re p real mp
+  re="^[[:space:]]*(-[[:space:]]+)?path:[[:space:]]*[\"']?(/[A-Za-z0-9._/-]+)[\"']?[[:space:]]*(#.*)?\$"
+  # A live path: line the strict pattern does not match (such as "/" or a path with a space) is refused too:
+  # the loader would reject it and the service would not start.
+  { grep -E '^[[:space:]]*(-[[:space:]]+)?path:' "$file" 2>/dev/null || true; } | while IFS= read -r p; do
+    grep -Eq "$re" <<<"$p" || die "Carpeta de búsqueda no permitida: $(sed -E 's/^.*path:[[:space:]]*//' <<<"$p")"
+  done || exit 1   # errexit is not inherited by $(...): fail explicitly
+  { sed -nE "s|$re|\2|p" "$file" 2>/dev/null || true; } | while IFS= read -r p; do
+    [ "$p" = / ] || p="${p%/}"
+    case "$p/" in */./* | */../* | *//*) die "Carpeta de búsqueda no permitida: $p" ;; esac
+    if in_forbidden "$p"; then die "Carpeta de búsqueda no permitida: $p"; fi
+    if [ -e "$R$p" ]; then
+      real="$(readlink -f "$R$p")"
+      real="${real#"$R"}"
+      if in_forbidden "${real:-/}"; then die "Carpeta de búsqueda no permitida: $p (apunta a $real)"; fi
+      if ! runuser -u assistant -- test -r "$R$p" -a -x "$R$p"; then
+        warn "El usuario assistant no puede leer $p: revisa los permisos"
+      fi
+      mp="$(findmnt -n -o TARGET --target "$R$p" || true)"
+      if [ -n "$mp" ] && [ "$mp" != / ]; then echo "U $(systemd-escape --path --suffix=mount "$mp")"; fi
+    else
+      warn "La carpeta de búsqueda $p no existe (¿disco sin montar?): se indexará cuando aparezca"
+    fi
+    echo "P $p"
+  done
+}
+SEARCH_OUT="$(search_paths)"
+SEARCH_RO="$(sed -n 's/^P /-/p' <<<"$SEARCH_OUT" | paste -sd' ' -)"
+AFTER_UNITS="$(
+  { printf '%s\n' "$AFTER_UNITS"; sed -n 's/^U //p' <<<"$SEARCH_OUT"; } | sed '/^$/d' | sort -u
+)"
+
+# One rendering pipeline over the template: backup dir, search folders, then a single [Unit] section.
+DROPIN="$(cat "$HERE/hardening/assistant.service.d-hardening.conf")"
+if [ -n "$BACKUP_DIR" ]; then
+  DROPIN="${DROPIN//@BACKUP_RW@/-$BACKUP_DIR}"
+else
+  DROPIN="${DROPIN// @BACKUP_RW@/}"
+fi
+if [ -n "$SEARCH_RO" ]; then
+  DROPIN="${DROPIN//ReadOnlyPaths=@SEARCH_RO@/ReadOnlyPaths=$SEARCH_RO}"
+else
+  DROPIN="$(grep -v '^ReadOnlyPaths=@SEARCH_RO@$' <<<"$DROPIN")"
+fi
+if [ -n "$AFTER_UNITS" ]; then
+  DROPIN="$DROPIN"$'\n\n[Unit]\n'"$(sed 's/^/After=/' <<<"$AFTER_UNITS")"
 fi
 TMP="$(mktemp)"
 printf '%s\n' "$DROPIN" > "$TMP"
@@ -295,4 +357,4 @@ end_step
 step "9/9 Exposure check"
 bash "$HERE/check_assistant_exposure.sh" || echo "(Hasta el primer despliegue el puerto 8001 no escucha: ejecuta deploy.sh y vuelve a comprobar.)"
 echo
-echo "Hecho. Siguiente: edita /etc/assistant/assistant.env /etc/assistant/email-accounts.yml (cuentas de correo) y /etc/assistant/calendar.yml (calendario) si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."
+echo "Hecho. Siguiente: edita /etc/assistant/assistant.env /etc/assistant/email-accounts.yml (cuentas de correo), /etc/assistant/calendar.yml (calendario) y /etc/assistant/search.yml (búsqueda) si hace falta, y ejecuta deploy desde el PC (ver INSTALL.md)."
