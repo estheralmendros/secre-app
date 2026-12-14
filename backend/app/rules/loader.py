@@ -34,6 +34,8 @@ WATCH_RETRY_S = 5.0
 
 DEBOUNCE_MS = 500
 EXAMPLE_DIR = REPO_DIR / "rules.example"
+# Side files that live in the rules dir but are not rules (app/rules/sidefile.py).
+RESERVED_FILES = frozenset({"context.yml", "commands.yml"})
 
 
 @dataclass(frozen=True)
@@ -154,9 +156,13 @@ class RuleStore:
             self._reload_locked()
 
     def _seed(self) -> None:
-        if any(self.rules_dir.glob("*.yml")) or not self._example_dir.is_dir():
+        if any(p.name not in RESERVED_FILES for p in self.rules_dir.glob("*.yml")):
+            return
+        if not self._example_dir.is_dir():
             return
         for src in sorted(self._example_dir.glob("*.yml")):
+            if src.name in RESERVED_FILES:
+                continue  # the side files seed themselves
             dest = self.rules_dir / src.name
             if not dest.exists():
                 atomic_write(dest, src.read_bytes())
@@ -188,7 +194,7 @@ class RuleStore:
     def _reload_locked(self) -> bool:
         raws: dict[str, bytes] = {}
         for path in sorted(self.rules_dir.glob("*.yml")):
-            if path.name.startswith(".") or not path.is_file():
+            if path.name.startswith(".") or path.name in RESERVED_FILES or not path.is_file():
                 continue
             try:
                 raws[path.name] = path.read_bytes()
@@ -223,6 +229,8 @@ class RuleStore:
         if not isinstance(rule_id, str) or RULE_ID_RE.fullmatch(rule_id) is None:
             raise RuleError("'id' must match ^[a-z0-9][a-z0-9-]{0,63}$", "id")
         filename = f"{rule_id}.yml"
+        if filename in RESERVED_FILES:
+            raise RuleError("'context' and 'commands' are reserved names", "id")
         rule = parse_rule(text, filename, self._registry)  # invalid text never reaches the disk
         with self._lock:
             path = self.rules_dir / filename
@@ -271,7 +279,7 @@ class RuleStore:
 
         def only_rule_files(_change, path: str) -> bool:
             name = os.path.basename(path)
-            return name.endswith(".yml") and not name.startswith(".")
+            return name.endswith(".yml") and not name.startswith(".") and name not in RESERVED_FILES
 
         while stop_event is None or not stop_event.is_set():
             try:

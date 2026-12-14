@@ -45,7 +45,7 @@ def plan(conn, sql, params=()):
 
 
 def test_migration_applies_once(conn):
-    assert db.schema_version(conn) == 3
+    assert db.schema_version(conn) == 4
     assert db.migrate(conn) == []
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"events", "calendar_sync_state", "calendar_notified"} <= names

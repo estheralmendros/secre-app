@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from app import db
 from app.mail.service import EmailTimings
 from app.main import create_app
+from app.rules.loader import RESERVED_FILES
 from tests.conftest import DEFAULT_NOW, LOGIN
 from tests.fake_imap import FakeImapServer, fake_connect, make_message
 
@@ -72,6 +73,8 @@ def scenario(settings, clock, tmp_path, *, live):
     s = dataclasses.replace(settings, email_accounts_path=path)
     s.rules_dir.mkdir(parents=True, exist_ok=True)
     for f in EXAMPLES.glob("*.yml"):
+        if f.name in RESERVED_FILES:
+            continue  # side files are seeded by the app
         text = f.read_text(encoding="utf-8")
         if live:
             assert text.count("dry_run: true") == 1, f.name

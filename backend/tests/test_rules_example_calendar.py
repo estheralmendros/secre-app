@@ -8,6 +8,7 @@ import pytest
 
 from app.agenda.related import EmailCandidate
 from app.agenda.starting import event_data
+from app.rules.loader import RESERVED_FILES
 from app.rules.model import parse_rule
 from app.rules.registry import default_registry
 from app.rules.templates import build_context, render_params
@@ -18,7 +19,7 @@ NAMES = ("calendario-resumen-manana", "calendario-reunion")
 
 
 def test_all_example_rules_load():
-    files = sorted(EXAMPLES_DIR.glob("*.yml"))
+    files = sorted(f for f in EXAMPLES_DIR.glob("*.yml") if f.name not in RESERVED_FILES)
     assert len(files) == len(EXAMPLE_IDS)
     for f in files:
         parse_rule(f.read_text(encoding="utf-8"), f.name, default_registry())

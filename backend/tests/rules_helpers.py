@@ -6,6 +6,7 @@ import datetime as dt
 from pathlib import Path
 
 from app.bus import Event
+from app.rules.loader import RESERVED_FILES
 from app.rules.model import Rule, parse_rule
 from app.rules.registry import EvalContext, default_registry
 from app.timeutil import MADRID
@@ -14,7 +15,7 @@ UTC = dt.UTC
 REG = default_registry()
 EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "rules.example"
 EXAMPLE_IDS = sorted(
-    p.stem for p in EXAMPLES_DIR.glob("*.yml")
+    p.stem for p in EXAMPLES_DIR.glob("*.yml") if p.name not in RESERVED_FILES
 )  # the shipped rules, seeded into an empty dir
 
 

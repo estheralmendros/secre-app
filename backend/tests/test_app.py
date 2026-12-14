@@ -15,7 +15,7 @@ from tests.conftest import LOGIN, direct_headers
 
 
 def test_create_app_migrates_a_fresh_db(app, conn):
-    assert db.schema_version(conn) == 3
+    assert db.schema_version(conn) == 4
 
 
 def test_create_app_refuses_a_newer_schema_and_leaves_the_file_identical(settings):
@@ -312,3 +312,14 @@ def test_search_service_stops_before_the_scheduler_shuts_down(app, monkeypatch):
 
         svc.stop = stop
     assert order == ["search", "scheduler"]
+
+
+def test_context_file_is_wired_seeded_and_live(app, settings):
+    from app.context.config import EMPTY_CONTEXT_CONFIG
+
+    assert app.state.context_file.current == EMPTY_CONTEXT_CONFIG  # not started without the lifespan
+    with TestClient(app, base_url="https://testserver", headers={"Tailscale-User-Login": LOGIN}):
+        assert (settings.rules_dir / "context.yml").exists()
+        assert "casa" in app.state.context_file.current.modes
+        assert app.state.context_file.status.error is None
+        assert not any(e.file == "context.yml" for e in app.state.rules.current.errors)

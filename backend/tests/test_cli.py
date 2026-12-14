@@ -53,7 +53,7 @@ def add_device(conn, clock, name):
 
 def test_migrate_creates_the_schema_and_is_idempotent(env, capsys):
     assert cli.main(["migrate"]) == 0
-    assert "Migraciones aplicadas: [1, 2, 3]" in capsys.readouterr().out
+    assert "Migraciones aplicadas: [1, 2, 3, 4]" in capsys.readouterr().out
     c = db.connect(env)
     assert c.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 0
     assert cli.main(["migrate"]) == 0

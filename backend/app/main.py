@@ -31,19 +31,30 @@ from app.api.errors import install_handlers
 from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
 from app.config import Settings
+from app.context.config import EMPTY_CONTEXT_CONFIG, parse_context_config
+from app.context.service import ContextService
 from app.mail import imap
 from app.mail.accounts import load_accounts
 from app.mail.service import EmailService, EmailTimings
 from app.notifier import Notifier, NtfyClient, WsHub
-from app.rules.loader import RuleSet, RuleStore
+from app.rules.loader import EXAMPLE_DIR, RuleSet, RuleStore
 from app.rules.registry import JobContext, Registry, default_registry
 from app.rules.runner import RuleRunner, mark_interrupted_runs
+from app.rules.sidefile import SideFile
 from app.rules.wiring import make_on_change
 from app.scheduler import AssistantScheduler
 from app.search.config import DEFAULT_NIGHT_CRON, load_search_config
 from app.search.plugin import register_night_job
 from app.search.service import SearchService
 from app.timeutil import utcnow
+
+
+def _load_context(settings: Settings, service: ContextService) -> None:
+    conn = db.connect(settings.db_path)  # not the pool: startup must not depend on a free pooled connection
+    try:
+        service.load(conn)
+    finally:
+        conn.close()
 
 
 def _fix_interrupted_runs(settings: Settings) -> None:
@@ -106,6 +117,7 @@ def create_app(
             app.state.ntfy_http = build_notifier(app)
         consumer: asyncio.Task | None = None
         watcher: asyncio.Task | None = None
+        context_watcher: asyncio.Task | None = None
         email_service: EmailService | None = None
         calendar_service: CalendarService | None = None
         search_service: SearchService | None = None
@@ -134,6 +146,10 @@ def create_app(
             )
             app.state.services["search"] = search_service
             app.state.ruleset_hooks.append(calendar_service.on_ruleset)
+            await asyncio.to_thread(app.state.context_file.start)  # before the rules and the first event
+            await asyncio.to_thread(
+                _load_context, settings, app.state.services["context"]
+            )  # before the consumer
             await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
             await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
             app.state.bus.set_default_handler(app.state.runner.handle_event)
@@ -161,11 +177,14 @@ def create_app(
                 logging.getLogger(__name__).info("calendar disabled")
             await search_service.start()  # never raises: no FTS5 or a bad search.db leaves it disabled
             watcher = asyncio.create_task(app.state.rules.watch())
+            context_watcher = asyncio.create_task(app.state.context_file.watch())
             yield
         finally:
             # Producers, then the consumer (an in-flight handler may notify), then httpx, then the pool.
             if watcher is not None:
                 await _cancel(watcher)
+            if context_watcher is not None:
+                await _cancel(context_watcher)
             if email_service is not None:
                 await email_service.stop()
             if calendar_service is not None:
@@ -218,6 +237,16 @@ def create_app(
     app.state.ruleset_hooks = []  # async callables(RuleSet) run by apply_ruleset, e.g. scheduler.rebuild
     app.state.rules = RuleStore(settings.rules_dir, app.state.registry, make_on_change(app))
     app.state.runner = RuleRunner(app, app.state.registry)
+    app.state.context_file = SideFile(
+        settings.rules_dir / "context.yml",
+        parse_context_config,
+        EMPTY_CONTEXT_CONFIG,
+        example=EXAMPLE_DIR / "context.yml",
+        clock=app.state.clock,
+    )
+    app.state.services["context"] = ContextService(
+        lambda: app.state.pool, app.state.context_file, app.state.bus, app.state.clock
+    )
 
     def job_context(now) -> JobContext:
         return JobContext(

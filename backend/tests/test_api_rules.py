@@ -70,6 +70,15 @@ def test_put_new_scheduled_rule_is_201_and_listed_with_next_run(paired_client, s
     assert put(paired_client, "manana", sched_rule(extra="priority: 3\n")).status_code == 200
 
 
+def test_put_reserved_names_is_422(paired_client, settings):
+    for rid in ("context", "commands"):
+        r = put(paired_client, rid, sched_rule(rid))
+        assert r.status_code == 422
+        assert "reserved" in r.text
+        path = settings.rules_dir / f"{rid}.yml"  # context.yml exists: the lifespan seeds it
+        assert not path.exists() or "notify: {title: hola}" not in path.read_text(encoding="utf-8")
+
+
 def test_put_invalid_yaml_is_422_and_the_file_is_unchanged(paired_client, settings):
     put(paired_client, "manana", sched_rule())
     before = (settings.rules_dir / "manana.yml").read_bytes()

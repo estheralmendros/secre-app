@@ -499,3 +499,72 @@ def test_startup_marks_interrupted_runs(settings, clock, conn):
 def test_build_app_helper_is_used(settings, clock):
     app = build_app(settings, clock, {})
     handle(app, ev())  # no rules: nothing happens
+
+
+# --- reserved side files (specs/phone-signals/prd.md section 1.1) --------------------------------------
+
+
+def test_reserved_files_are_neither_rules_nor_errors(rules_dir):
+    put(rules_dir, "a", rule_text("a"))
+    (rules_dir / "context.yml").write_text("networks: []\n", encoding="utf-8")
+    (rules_dir / "commands.yml").write_text("not: a rule {{\n", encoding="utf-8")
+    store, _ = make_store(rules_dir)
+    store.start()
+    assert [r.id for r in store.current.rules] == ["a"]
+    assert store.current.errors == ()
+    assert loader.RESERVED_FILES == {"context.yml", "commands.yml"}
+
+
+def test_dir_holding_only_a_side_file_is_still_seeded_without_copying_side_files(tmp_path, rules_dir):
+    ex = tmp_path / "ex"
+    ex.mkdir()
+    (ex / "one.yml").write_text(rule_text("one"), encoding="utf-8")
+    (ex / "context.yml").write_text("places: [casa]\n", encoding="utf-8")
+    (ex / "commands.yml").write_text("x: 1\n", encoding="utf-8")
+    (rules_dir / "context.yml").write_text("places: []\n", encoding="utf-8")
+    store, _ = make_store(rules_dir, example_dir=ex)
+    store.start()
+    assert [r.id for r in store.current.rules] == ["one"]
+    assert (rules_dir / "context.yml").read_text(encoding="utf-8") == "places: []\n"
+    assert not (rules_dir / "commands.yml").exists()
+
+
+def test_empty_dir_seeding_does_not_copy_side_files(tmp_path, rules_dir):
+    ex = tmp_path / "ex"
+    ex.mkdir()
+    (ex / "one.yml").write_text(rule_text("one"), encoding="utf-8")
+    (ex / "context.yml").write_text("places: [casa]\n", encoding="utf-8")
+    store, _ = make_store(rules_dir, example_dir=ex)
+    store.start()
+    assert sorted(p.name for p in rules_dir.glob("*.yml")) == ["one.yml"]
+
+
+@pytest.mark.parametrize("rid", ["context", "commands"])
+def test_write_rule_refuses_reserved_names(rules_dir, rid):
+    store, _ = make_store(rules_dir)
+    store.start()
+    with pytest.raises(RuleError) as exc:
+        store.write_rule(rid, rule_text(rid))
+    assert exc.value.message == "'context' and 'commands' are reserved names"
+    assert exc.value.path == "id"
+    assert not (rules_dir / f"{rid}.yml").exists()
+
+
+def test_watcher_ignores_side_file_edits(rules_dir):
+    store, changes = make_store(rules_dir, debounce_ms=50)
+
+    async def scenario():
+        await asyncio.to_thread(store.start)
+        base = len(changes)
+        task = asyncio.create_task(store.watch())
+        await asyncio.sleep(0.3)
+        (rules_dir / "context.yml").write_text("places: []\n", encoding="utf-8")
+        await asyncio.sleep(0.6)
+        assert len(changes) == base
+        put(rules_dir, "new", rule_text("new"))
+        assert await _until(lambda: [r.id for r in store.current.rules] == ["new"], 2.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())

@@ -1,0 +1,17 @@
+# Redes Wi-Fi conocidas: el SSID exacto -> nombre de red (y lugar opcional).
+networks:
+  - ssid: "MiCasa_5G"
+    name: casa
+    location: casa
+  - ssid: "Empresa-Corp"
+    name: oficina
+    location: oficina
+# Lugares (nombres de geovalla que envía el teléfono).
+places: [casa, oficina]
+# Modos: min_priority = prioridad mínima que se envía a ntfy en ese modo.
+modes:
+  casa: {min_priority: min}
+  trabajo: {min_priority: default}
+  no-molestar: {min_priority: high, aliases: ["no molestar", "silencio"]}
+ttl_hours: {location: 12, network: 12}
+override_max_hours: 12

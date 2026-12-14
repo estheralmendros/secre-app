@@ -442,5 +442,5 @@ def test_runner_passes_pool_db_slot_and_services_to_actions(settings, clock, con
     assert seen["row"] == 42
 
 
-def test_app_state_services_starts_empty(app):
-    assert app.state.services == {}
+def test_app_state_services_starts_with_context_only(app):
+    assert set(app.state.services) == {"context"}  # the others are created by the lifespan

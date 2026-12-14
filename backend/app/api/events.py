@@ -16,6 +16,7 @@ router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
 # Event types only the assistant itself may publish (the email connector); devices cannot forge them.
 RESERVED_EVENT_PREFIXES = ("email.", "calendar.")
+RESERVED_EVENT_TYPES = ("context.changed",)  # exact types (the rest of the context.* namespace is open)
 
 BUS_FULL_MESSAGE = "El asistente está ocupado; inténtalo de nuevo."
 
@@ -33,6 +34,13 @@ def post_event(
             422,
             "EVENT_TYPE_RESERVED",
             f"Los eventos «{prefix}*» solo los genera el asistente.",
+            {"fields": {"type": "reservado"}},
+        )
+    if body.type in RESERVED_EVENT_TYPES:
+        raise ApiError(
+            422,
+            "EVENT_TYPE_RESERVED",
+            f"El evento «{body.type}» solo lo genera el asistente.",
             {"fields": {"type": "reservado"}},
         )
     event = Event(

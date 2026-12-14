@@ -6,6 +6,7 @@ from app import db
 from app.search import SEARCH_MIGRATIONS_DIR
 
 TABLES = {
+    "context_state",
     "devices",
     "pairing_codes",
     "rule_events",
@@ -66,10 +67,10 @@ def test_events_table_comes_from_the_calendar_migration(conn):
 
 def test_migrate_twice_applies_nothing_the_second_time(tmp_path):
     c = db.connect(tmp_path / "x.db")
-    assert db.migrate(c) == [1, 2, 3]
+    assert db.migrate(c) == [1, 2, 3, 4]
     assert db.migrate(c) == []
-    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1, 2, 3]
-    assert db.schema_version(c) == 3
+    assert [r[0] for r in c.execute("SELECT version FROM schema_migrations")] == [1, 2, 3, 4]
+    assert db.schema_version(c) == 4
     c.close()
 
 
@@ -234,7 +235,7 @@ SEARCH_OBJECTS = {"docs", "docs_fts", "queue", "meta", "index_runs"}
 def test_search_migrations_dir_is_separate_and_has_0001():
     assert SEARCH_MIGRATIONS_DIR != db.MIGRATIONS_DIR
     assert [v for v, _ in db._migrations(SEARCH_MIGRATIONS_DIR)] == [1]
-    assert [v for v, _ in db._migrations()] == [1, 2, 3]
+    assert [v for v, _ in db._migrations()] == [1, 2, 3, 4]
 
 
 def test_migrate_search_db_creates_the_five_objects(tmp_path):
@@ -248,7 +249,7 @@ def test_migrate_search_db_creates_the_five_objects(tmp_path):
 
 def test_migrating_assistant_db_is_unchanged_by_the_search_dir(tmp_path):
     c = db.connect(tmp_path / "x.db")
-    assert db.migrate(c) == [1, 2, 3]
+    assert db.migrate(c) == [1, 2, 3, 4]
     assert not SEARCH_OBJECTS & _tables(c)
     c.close()
 

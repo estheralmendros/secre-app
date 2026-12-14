@@ -154,3 +154,29 @@ def test_calendar_events_cannot_be_forged(paired_client, monkeypatch, type_):
 @pytest.mark.parametrize("type_", ["calendars.x", "context.calendar", "alarm.dismissed"])
 def test_calendar_lookalike_event_types_are_still_accepted(paired_client, type_):
     assert paired_client.post("/api/v1/events", json={"type": type_}).status_code == 202
+
+
+def test_reserved_event_types_constant():
+    from app.api.events import RESERVED_EVENT_TYPES
+
+    assert RESERVED_EVENT_TYPES == ("context.changed",)
+
+
+def test_context_changed_cannot_be_forged(paired_client, monkeypatch):
+    published = []
+    monkeypatch.setattr(paired_client.app.state.bus, "publish_threadsafe", published.append)
+    r = paired_client.post("/api/v1/events", json={"type": "context.changed", "data": {"key": "mode"}})
+    assert r.status_code == 422
+    assert r.json() == {
+        "error": {
+            "code": "EVENT_TYPE_RESERVED",
+            "message": "El evento «context.changed» solo lo genera el asistente.",
+            "details": {"fields": {"type": "reservado"}},
+        }
+    }
+    assert published == []
+
+
+@pytest.mark.parametrize("type_", ["context.changed_x", "context.wifi_connected", "context.change"])
+def test_other_context_events_are_accepted(paired_client, type_):
+    assert paired_client.post("/api/v1/events", json={"type": type_}).status_code == 202
