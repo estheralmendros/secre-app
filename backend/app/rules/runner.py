@@ -208,15 +208,6 @@ class RuleRunner:
     async def _run_action(
         self, call: ActionCall, rule: Rule, event: Event, now, extras: Mapping[str, Any]
     ) -> dict[str, Any]:
-        entry: dict[str, Any] = {"action": call.name, "params": call.params}
-        try:
-            params = self._render(call, rule, event, now, extras)
-        except templates.TemplateError as exc:
-            return {**entry, "status": "error", "error": str(exc)}
-        entry["params"] = params
-        spec = self._registry.get_action(call.name)
-        if spec is None:
-            return {**entry, "status": "error", "error": f"unknown action '{call.name}'"}
         state = self._app.state
         actx = ActionContext(
             event=event,
@@ -230,29 +221,49 @@ class RuleRunner:
             db_slot=lambda: db_slot(self._app),
             services=state.services,
         )
-        try:
-            async with asyncio.timeout(spec.timeout_s) as deadline:
-                with record_notifications() as records:
-                    detail = await spec.execute(params, actx)
-        except TimeoutError:
-            if not deadline.expired():
-                log.exception("action %s raised TimeoutError rule=%s", call.name, rule.id)
-                return {**entry, "status": "error", "error": "unexpected error: TimeoutError"}
-            return {**entry, "status": "error", "error": f"timeout after {_fmt_timeout(spec.timeout_s)}"}
-        except (ActionError, NotifyError) as exc:
-            return {**entry, "status": "error", "error": str(exc)}
-        except Exception as exc:
-            log.exception("action %s failed rule=%s", call.name, rule.id)
-            return {**entry, "status": "error", "error": f"unexpected error: {type(exc).__name__}"}
-        try:
-            safe = json.loads(json.dumps(dict(detail or {}), default=str, ensure_ascii=False))
-        except (TypeError, ValueError, RecursionError):
-            log.exception("action %s returned an unserialisable detail rule=%s", call.name, rule.id)
-            return {**entry, "status": "error", "error": "action detail is not serialisable"}
-        held = next((r for r in records if r.suppressed), None)
-        if held is not None:
-            entry = {**entry, "suppressed": True, "suppressed_mode": held.mode}
-        return {**entry, "status": "ok", "detail": safe}
+        return await execute_action(
+            self._registry, call, templates.build_context(event, rule, now, extras), actx
+        )
+
+
+async def execute_action(
+    registry: Registry, call: ActionCall, template_ctx: Mapping[str, Any], actx: ActionContext
+) -> dict[str, Any]:
+    """Render, run (with timeout and suppression marks) one action; returns the run-result entry.
+    Shared by the rule runner and the voice dispatcher."""
+    entry: dict[str, Any] = {"action": call.name, "params": call.params}
+    rule = actx.rule
+    try:
+        params = templates.render_params(call.compiled, template_ctx)
+    except templates.TemplateError as exc:
+        return {**entry, "status": "error", "error": str(exc)}
+    entry["params"] = params
+    spec = registry.get_action(call.name)
+    if spec is None:
+        return {**entry, "status": "error", "error": f"unknown action '{call.name}'"}
+    try:
+        async with asyncio.timeout(spec.timeout_s) as deadline:
+            with record_notifications() as records:
+                detail = await spec.execute(params, actx)
+    except TimeoutError:
+        if not deadline.expired():
+            log.exception("action %s raised TimeoutError rule=%s", call.name, rule.id)
+            return {**entry, "status": "error", "error": "unexpected error: TimeoutError"}
+        return {**entry, "status": "error", "error": f"timeout after {_fmt_timeout(spec.timeout_s)}"}
+    except (ActionError, NotifyError) as exc:
+        return {**entry, "status": "error", "error": str(exc)}
+    except Exception as exc:
+        log.exception("action %s failed rule=%s", call.name, rule.id)
+        return {**entry, "status": "error", "error": f"unexpected error: {type(exc).__name__}"}
+    try:
+        safe = json.loads(json.dumps(dict(detail or {}), default=str, ensure_ascii=False))
+    except (TypeError, ValueError, RecursionError):
+        log.exception("action %s returned an unserialisable detail rule=%s", call.name, rule.id)
+        return {**entry, "status": "error", "error": "action detail is not serialisable"}
+    held = next((r for r in records if r.suppressed), None)
+    if held is not None:
+        entry = {**entry, "suppressed": True, "suppressed_mode": held.mode}
+    return {**entry, "status": "ok", "detail": safe}
 
 
 def _load_lists(conn: sqlite3.Connection) -> dict[str, frozenset[str]]:

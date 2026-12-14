@@ -1,0 +1,9 @@
+# Comandos de voz: se prueban en orden y gana la primera frase que encaje entera.
+# El texto se normaliza (sin acentos, mayúsculas ni signos de puntuación) antes de comparar.
+commands:
+  - id: busca
+    description: Busca en el índice local
+    pattern: "busca(?:r)? (?P<q>.+)"
+    examples: ["busca factura de la luz", "buscar contrato alquiler"]
+    then:
+      - search.run: {q: "{{ q }}", limit: 5}

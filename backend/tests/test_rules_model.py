@@ -205,3 +205,11 @@ def test_cron_semantics_that_differ_from_crontab_are_rejected(cron, message):
 def test_cron_unrestricted_or_single_restriction_still_loads():
     for cron in ("0 8 1 * *", "0 8 * * mon-fri", "0 8 */2 * *", "0 8 * * mon/2", "0 8 1 * *"):
         parse(f"id: r1\nwhen:\n  schedule: {{cron: '{cron}'}}\nthen:\n  - test.record: {{}}\n")
+
+
+def test_parse_then_is_public_and_returns_action_calls():
+    from app.rules.model import parse_then
+    from app.rules.registry import default_registry
+
+    calls = parse_then({"then": [{"notify": {"title": "t"}}]}, default_registry())
+    assert [c.name for c in calls] == ["notify"]

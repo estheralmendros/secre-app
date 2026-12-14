@@ -63,8 +63,11 @@ def make_event_handler(app: FastAPI) -> Callable[[Event], Awaitable[None]]:
                 await app.state.services["context"].apply_event(event, lambda: db_slot(app))
             except Exception:
                 log.exception("context update failed for event %s", event.type)
-        # voice.command: the dispatcher plugs in here (prd3.md); like the step above, its failures must be
-        # logged and must not reach the rules.
+        if event.type == "voice.command":  # like the step above: failures are logged, rules still run
+            try:
+                await app.state.voice.handle_event(event)
+            except Exception:
+                log.exception("voice dispatch failed for event %s", event.type)
         await app.state.runner.handle_event(event)
 
     return handle_event

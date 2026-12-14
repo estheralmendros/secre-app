@@ -507,3 +507,45 @@ def test_a_pushed_notify_has_no_suppressed_marker(settings, clock, conn):
     handle(app, ev())
     (run,) = runs(conn)
     assert "suppressed" not in run["result"]["actions"][0]
+
+
+@respx.mock
+def test_execute_action_marks_a_suppressed_notify(settings, clock):
+    from app.notifier import record_notifications  # noqa: F401
+    from app.rules.model import ActionCall  # noqa: F401
+    from app.rules.runner import execute_action
+
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "x"}))
+    settings.rules_dir.mkdir(parents=True, exist_ok=True)
+    (settings.rules_dir / "context.yml").write_text(
+        "modes:\n  no-molestar: {min_priority: high}\n", encoding="utf-8"
+    )
+    app = build_app(settings, clock, {"r": rule_text("r", then="- notify: {title: hola}")})
+    app.state.context_file.reload()
+    app.state.rules.reload()
+    rule = app.state.rules.current.rules[0]
+    state = app.state
+    from app.rules.registry import ActionContext
+    from app.rules.templates import build_context
+
+    async def go():
+        await state.services["context"].set_mode(
+            "no-molestar", manual=True, until=None, origin="t", device_id=None, db_slot=lambda: db_slot(app)
+        )
+        actx = ActionContext(
+            event=ev(),
+            rule=rule,
+            now=clock(),
+            settings=state.settings,
+            notifier=state.notifier,
+            http=state.ntfy_http,
+            rule_writer=state.rules,
+        )
+        return await execute_action(
+            app.state.registry, rule.then[0], build_context(ev(), rule, clock(), {}), actx
+        )
+
+    entry = asyncio.run(go())
+    assert not route.called
+    assert entry["status"] == "ok"
+    assert entry["suppressed"] is True and entry["suppressed_mode"] == "no-molestar"

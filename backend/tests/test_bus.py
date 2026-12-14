@@ -255,12 +255,12 @@ def test_failing_context_handler_still_lets_rules_run(settings, clock, conn, mon
     assert any("context" in r.getMessage() for r in caplog.records)
 
 
-def test_voice_command_is_a_noop_and_rules_still_run(settings, clock, conn):
+def test_voice_command_is_dispatched_and_rules_still_run(settings, clock, conn):
     from tests.rules_runtime import runs
 
     app = _handler_app(settings, clock, {"v": "id: v\nwhen: voice.command\nthen:\n  - test.record: {}\n"})
     _run_handler(app, ev("voice.command", text="hola"))
-    assert [r["status"] for r in runs(conn)] == ["ok"]
+    assert [(r["rule"], r["status"]) for r in runs(conn)] == [("voice:", "no_match"), ("v", "ok")]
 
 
 def test_lifespan_installs_the_handler_as_default(app):

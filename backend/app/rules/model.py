@@ -179,7 +179,7 @@ def _parse_trigger(doc: Mapping, rule_id: str, registry: Registry) -> Trigger:
     return Trigger(name=name, params=params, matches=matches)
 
 
-def _parse_then(doc: Mapping, registry: Registry) -> tuple[ActionCall, ...]:
+def parse_then(doc: Mapping, registry: Registry) -> tuple[ActionCall, ...]:
     from app.rules import templates
 
     then = doc["then"]
@@ -249,7 +249,7 @@ def parse_rule(text: str, filename: str, registry: Registry) -> Rule:
 
     when = _parse_trigger(doc, rule_id, registry)
     condition = conditions.compile_condition(doc["if"], registry, "if", doc, "if") if "if" in doc else None
-    then = _parse_then(doc, registry)
+    then = parse_then(doc, registry)
 
     return Rule(
         id=rule_id,

@@ -218,3 +218,19 @@ def test_watch_survives_awatch_failures(paths, monkeypatch, caplog):
 
     asyncio.run(go())
     assert "side.yml watcher failed" in caplog.text
+
+
+def test_commands_file_is_seeded_reloaded_live_and_keeps_last_valid(app, settings):
+    cf = app.state.commands_file
+    cf.start()
+    assert [c.id for c in cf.current.commands] == ["busca"]  # seeded from rules.example
+    good = (
+        'commands:\n  - id: otro\n    pattern: "otro"\n    examples: ["otro"]\n'
+        "    then:\n      - notify: {title: t}\n"
+    )
+    cf.path.write_text(good, encoding="utf-8")
+    assert cf.reload() is True and [c.id for c in cf.current.commands] == ["otro"]
+    cf.path.write_text(good.replace("notify", "no.existe"), encoding="utf-8")
+    cf.reload()
+    assert [c.id for c in cf.current.commands] == ["otro"]
+    assert cf.status.error and cf.status.line

@@ -7,6 +7,7 @@ import contextlib
 import logging
 import secrets
 import sqlite3
+from functools import partial
 
 import anyio
 import httpx
@@ -26,6 +27,7 @@ from app.api import lists as lists_api
 from app.api import rules as rules_api
 from app.api import runs as runs_api
 from app.api import search as search_api
+from app.api import voice as voice_api
 from app.api import ws as ws_api
 from app.api.deps import Clock, db_slot
 from app.api.errors import install_handlers
@@ -49,6 +51,8 @@ from app.search.config import DEFAULT_NIGHT_CRON, load_search_config
 from app.search.plugin import register_night_job
 from app.search.service import SearchService
 from app.timeutil import utcnow
+from app.voice.commands import EMPTY_COMMANDS, parse_commands
+from app.voice.dispatcher import VoiceDispatcher
 
 
 def _load_context(settings: Settings, service: ContextService) -> None:
@@ -125,6 +129,7 @@ def create_app(
         consumer: asyncio.Task | None = None
         watcher: asyncio.Task | None = None
         context_watcher: asyncio.Task | None = None
+        commands_watcher: asyncio.Task | None = None
         email_service: EmailService | None = None
         calendar_service: CalendarService | None = None
         search_service: SearchService | None = None
@@ -154,6 +159,7 @@ def create_app(
             app.state.services["search"] = search_service
             app.state.ruleset_hooks.append(calendar_service.on_ruleset)
             await asyncio.to_thread(app.state.context_file.start)  # before the rules and the first event
+            await asyncio.to_thread(app.state.commands_file.start)
             await asyncio.to_thread(
                 _load_context, settings, app.state.services["context"]
             )  # before the consumer
@@ -185,6 +191,7 @@ def create_app(
             await search_service.start()  # never raises: no FTS5 or a bad search.db leaves it disabled
             watcher = asyncio.create_task(app.state.rules.watch())
             context_watcher = asyncio.create_task(app.state.context_file.watch())
+            commands_watcher = asyncio.create_task(app.state.commands_file.watch())
             yield
         finally:
             # Producers, then the consumer (an in-flight handler may notify), then httpx, then the pool.
@@ -192,6 +199,8 @@ def create_app(
                 await _cancel(watcher)
             if context_watcher is not None:
                 await _cancel(context_watcher)
+            if commands_watcher is not None:
+                await _cancel(commands_watcher)
             if email_service is not None:
                 await email_service.stop()
             if calendar_service is not None:
@@ -255,6 +264,14 @@ def create_app(
         lambda: app.state.pool, app.state.context_file, app.state.bus, app.state.clock
     )
     register_provider(app.state.registry, app.state.services["context"])
+    app.state.commands_file = SideFile(
+        settings.rules_dir / "commands.yml",
+        partial(parse_commands, registry=app.state.registry),
+        EMPTY_COMMANDS,
+        example=EXAMPLE_DIR / "commands.yml",
+        clock=app.state.clock,
+    )
+    app.state.voice = VoiceDispatcher(app, app.state.registry)
 
     def job_context(now) -> JobContext:
         return JobContext(
@@ -291,6 +308,7 @@ def create_app(
     app.include_router(calendar_api.router)
     app.include_router(context_api.router)
     app.include_router(search_api.router)
+    app.include_router(voice_api.router)
     app.include_router(ws_api.router)
     return app
 
