@@ -86,3 +86,18 @@ def test_small_multiplication_and_exponent_still_work():
         render("{{ 'ab' * 3 }}|{{ 2 * 3 }}|{{ 2 ** 10 }}|{{ 1.5 * 2 }}|{{ [1] * 2 }}")
         == "ababab|6|1024|3.0|[1, 1]"
     )
+
+
+def test_extras_are_top_level_variables():
+    r = make_rule()
+    c = build_context(event(), r, madrid(2026, 12, 9, 8, 5), {"context": {"mode": "casa"}})
+    assert render_params(compile_params("{{ context.mode }}"), c) == "casa"
+
+
+def test_extras_shadow_event_data_and_default_is_none():
+    r = make_rule()
+    ev = event(context="from-event")
+    now = madrid(2026, 12, 9, 8, 5)
+    assert build_context(ev, r, now)["context"] == "from-event"
+    assert build_context(ev, r, now, {"context": {"mode": "x"}})["context"] == {"mode": "x"}
+    assert build_context(ev, r, now, None)["context"] == "from-event"

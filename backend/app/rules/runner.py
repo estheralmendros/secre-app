@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from app import db
 from app.api.deps import db_slot
 from app.bus import Event
-from app.notifier import NotifyError
+from app.notifier import NotifyError, record_notifications
 from app.rules import engine, templates
 from app.rules.actions import ActionError
 from app.rules.engine import RuleOutcome
@@ -140,11 +140,11 @@ class RuleRunner:
         late = bool(event.data.get("late", False))
         for outcome in plan.outcomes:
             try:
-                await self._record(outcome, event, event_id, now_utc, now, late)
+                await self._record(outcome, event, event_id, now_utc, now, late, ctx.extras)
             except Exception:
                 log.exception("recording rule=%s failed for event %s", outcome.rule.id, event.type)
 
-    async def _record(self, outcome: RuleOutcome, event, event_id, now_utc, now, late) -> None:
+    async def _record(self, outcome: RuleOutcome, event, event_id, now_utc, now, late, extras) -> None:
         rule = outcome.rule
         base = {"rule": rule.id, "event_id": event_id, "ts": now_utc, "late": late}
         if outcome.status == "skipped":
@@ -155,19 +155,19 @@ class RuleRunner:
             status = "error" if outcome.error else "no_match"
             await self._write(lambda c: insert_rule_run(c, status=status, error=outcome.error, **base))
         elif rule.dry_run:
-            await self._dry_run(outcome, event, now, base)
+            await self._dry_run(outcome, event, now, base, extras)
         else:
-            await self._live_run(outcome, event, now, base)
+            await self._live_run(outcome, event, now, base, extras)
 
-    def _render(self, call: ActionCall, rule: Rule, event: Event, now) -> Any:
-        return templates.render_params(call.compiled, templates.build_context(event, rule, now))
+    def _render(self, call: ActionCall, rule: Rule, event: Event, now, extras: Mapping[str, Any]) -> Any:
+        return templates.render_params(call.compiled, templates.build_context(event, rule, now, extras))
 
-    async def _dry_run(self, outcome, event, now, base) -> None:
+    async def _dry_run(self, outcome, event, now, base, extras) -> None:
         rule = outcome.rule
         entries, error = [], None
         for call in rule.then:
             try:
-                params = self._render(call, rule, event, now)
+                params = self._render(call, rule, event, now, extras)
             except templates.TemplateError as exc:
                 entries.append(
                     {"action": call.name, "params": call.params, "status": "error", "error": str(exc)}
@@ -182,13 +182,13 @@ class RuleRunner:
             lambda c: insert_rule_run(c, status=status, result=result, dry_run=True, error=error, **base)
         )
 
-    async def _live_run(self, outcome, event, now, base) -> None:
+    async def _live_run(self, outcome, event, now, base, extras) -> None:
         rule = outcome.rule
         result: dict[str, Any] = {"actions": [], "would_stop": False}
         run_id = await self._write(lambda c: insert_rule_run(c, status="running", result=result, **base))
         first_error = None
         for call in rule.then:
-            entry = await self._run_action(call, rule, event, now)
+            entry = await self._run_action(call, rule, event, now, extras)
             result["actions"].append(entry)
             if entry["status"] == "error" and first_error is None:
                 first_error = f"{call.name}: {entry['error']}"
@@ -205,10 +205,12 @@ class RuleRunner:
             )
         )
 
-    async def _run_action(self, call: ActionCall, rule: Rule, event: Event, now) -> dict[str, Any]:
+    async def _run_action(
+        self, call: ActionCall, rule: Rule, event: Event, now, extras: Mapping[str, Any]
+    ) -> dict[str, Any]:
         entry: dict[str, Any] = {"action": call.name, "params": call.params}
         try:
-            params = self._render(call, rule, event, now)
+            params = self._render(call, rule, event, now, extras)
         except templates.TemplateError as exc:
             return {**entry, "status": "error", "error": str(exc)}
         entry["params"] = params
@@ -230,7 +232,8 @@ class RuleRunner:
         )
         try:
             async with asyncio.timeout(spec.timeout_s) as deadline:
-                detail = await spec.execute(params, actx)
+                with record_notifications() as records:
+                    detail = await spec.execute(params, actx)
         except TimeoutError:
             if not deadline.expired():
                 log.exception("action %s raised TimeoutError rule=%s", call.name, rule.id)
@@ -246,6 +249,9 @@ class RuleRunner:
         except (TypeError, ValueError, RecursionError):
             log.exception("action %s returned an unserialisable detail rule=%s", call.name, rule.id)
             return {**entry, "status": "error", "error": "action detail is not serialisable"}
+        held = next((r for r in records if r.suppressed), None)
+        if held is not None:
+            entry = {**entry, "suppressed": True, "suppressed_mode": held.mode}
         return {**entry, "status": "ok", "detail": safe}
 
 

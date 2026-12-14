@@ -291,4 +291,7 @@ def default_registry() -> Registry:
     from app.search import plugin as search_plugin
 
     search_plugin.register(registry)
+    from app.context import plugin as context_plugin
+
+    context_plugin.register(registry)
     return registry

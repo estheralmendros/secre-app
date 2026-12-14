@@ -9,7 +9,7 @@ from app.rules.actions import ActionError
 from app.rules.model import RuleError
 from app.rules.registry import ActionContext, Registry
 
-_KEYS = {"title", "body", "priority", "tags", "topic"}
+_KEYS = {"title", "body", "priority", "tags", "topic", "bypass_mode"}
 _PRIORITIES = ("min", "low", "default", "high", "max")
 
 
@@ -32,6 +32,8 @@ def validate(params: Any) -> None:
     prio = params.get("priority", "default")
     if not isinstance(prio, str) or (prio not in _PRIORITIES and not _is_template(prio)):
         raise RuleError(f"notify 'priority' must be one of {', '.join(_PRIORITIES)}")
+    if "bypass_mode" in params and not isinstance(params["bypass_mode"], bool):
+        raise RuleError("notify 'bypass_mode' must be true or false")
     tags = params.get("tags", [])
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise RuleError("notify 'tags' must be a list of strings")
@@ -48,8 +50,9 @@ async def execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str,
         params.get("tags", ()),
         params.get("topic") or None,
         rule=ctx.rule.id,
+        bypass_mode=params.get("bypass_mode") is True,
     )
-    return {"ntfy_id": ntfy_id}
+    return {"ntfy_id": ntfy_id or None}
 
 
 def register(registry: Registry) -> None:

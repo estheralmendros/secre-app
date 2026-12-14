@@ -8,7 +8,16 @@ import httpx
 import pytest
 import respx
 
-from app.notifier import MAX_SOCKETS, Notifier, NotifyError, NtfyClient, WsHub
+from app.context.service import ModePolicy
+from app.notifier import (
+    MAX_SOCKETS,
+    Notifier,
+    NotifyError,
+    NotifyRecord,
+    NtfyClient,
+    WsHub,
+    record_notifications,
+)
 from tests.conftest import FakeClock
 
 URL = "http://ntfy.test"
@@ -152,6 +161,7 @@ def test_notify_publishes_and_broadcasts_the_notification():
             "body": "Son las 08:00.",
             "priority": "low",
             "tags": ["sunny"],
+            "suppressed": False,
         }
     ]
 
@@ -220,3 +230,99 @@ def test_close_device_threadsafe_keeps_a_reference_to_its_task():
         assert len(hub._tasks) == 0
 
     asyncio.run(go())
+
+
+# --- mode policy (prd2 section 2) --------------------------------------------------------------------
+
+
+def _policied(policy, ntfy=None):
+    hub = WsHub()
+    ws = FakeWs()
+    hub.add(1, ws)
+    return Notifier(ntfy or _ntfy(), hub, FakeClock(), mode_policy=policy), ws
+
+
+DND = ModePolicy("no-molestar", "high")
+
+
+@respx.mock
+def test_a_low_priority_notify_in_a_mode_is_not_pushed_but_broadcast_as_suppressed():
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    notifier, ws = _policied(lambda now: DND)
+    assert run(notifier.notify("t", "b", "default", rule="r")) == ""
+    assert not route.called
+    assert ws.sent[0]["suppressed"] is True and ws.sent[0]["mode"] == "no-molestar"
+
+
+@respx.mock
+def test_priority_at_or_above_the_minimum_is_pushed():
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    notifier, ws = _policied(lambda now: DND)
+    assert run(notifier.notify("t", "b", "high")) == "m1"
+    assert route.called and ws.sent[0]["suppressed"] is False and "mode" not in ws.sent[0]
+
+
+@respx.mock
+def test_bypass_mode_and_alert_are_pushed_in_a_mode():
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    policy = ModePolicy("x", "max")
+    notifier, ws = _policied(lambda now: policy)
+    assert run(notifier.notify("t", "b", "min", bypass_mode=True)) == "m1"
+    run(notifier.alert("a", "b"))
+    assert route.call_count == 2 and all(m["suppressed"] is False for m in ws.sent)
+
+
+@respx.mock
+def test_no_policy_and_no_mode_push_everything():
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    notifier, _ = _policied(lambda now: None)
+    run(notifier.notify("t", "b", "min"))
+    notifier, _ = _policied(None)
+    run(notifier.notify("t", "b", "min"))
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_a_raising_policy_means_no_policy(caplog):
+    route = respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+
+    def boom(now):
+        raise RuntimeError("bug")
+
+    notifier, ws = _policied(boom)
+    with caplog.at_level(logging.ERROR, logger="app.notifier"):
+        assert run(notifier.notify("t", "b", "min")) == "m1"
+    assert route.called and ws.sent[0]["suppressed"] is False
+    assert "mode policy" in caplog.text
+
+
+@respx.mock
+def test_record_notifications_collects_every_call():
+    respx.post(URL).mock(return_value=httpx.Response(200, json={"id": "m1"}))
+    notifier, _ = _policied(lambda now: DND)
+
+    async def go():
+        with record_notifications() as records:
+            await notifier.notify("uno", "b", "default")
+            await notifier.notify("dos", "b", "max")
+        await notifier.notify("fuera", "b", "default")
+        return records
+
+    assert run(go()) == [
+        NotifyRecord("uno", "default", True, "no-molestar"),
+        NotifyRecord("dos", "max", False, None),
+    ]
+
+
+@respx.mock
+def test_records_are_kept_even_when_ntfy_fails():
+    respx.post(URL).mock(return_value=httpx.Response(500))
+    notifier, _ = _policied(None)
+
+    async def go():
+        with record_notifications() as records:
+            with pytest.raises(NotifyError):
+                await notifier.notify("t", "b")
+        return records
+
+    assert run(go()) == [NotifyRecord("t", "default", False, None)]

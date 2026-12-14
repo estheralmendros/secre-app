@@ -8,6 +8,7 @@ import httpx
 import pytest
 import respx
 
+from app.context.service import ModePolicy
 from app.rules.actions import ActionError
 from app.rules.actions.webhook import check_url
 from app.rules.model import RuleError, parse_rule
@@ -41,6 +42,19 @@ def test_notify_posts_the_rendered_title_to_ntfy(settings, clock, conn):
 
 
 @respx.mock
+@pytest.mark.parametrize("bypass, pushed", [(True, True), (False, False)])
+def test_notify_bypass_mode_skips_the_mode_policy(settings, clock, conn, bypass, pushed):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "q"}))
+    then = f"- notify: {{title: t, bypass_mode: {str(bypass).lower()}}}"
+    app = build_app(settings, clock, {"r": rule_text("r", then=then)})
+    app.state.notifier.mode_policy = lambda now: ModePolicy("dnd", "max")
+    handle(app, ev())
+    (row,) = runs(conn)
+    assert route.called is pushed
+    assert row["result"]["actions"][0]["detail"] == {"ntfy_id": "q" if pushed else None}
+
+
+@respx.mock
 def test_notify_dry_run_posts_nothing_and_records_would_run(settings, clock, conn):
     route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "x"}))
     row = _run_one(settings, clock, conn, '- notify: {title: "VIP: {{ subject }}"}', extra="dry_run: true\n")
@@ -66,6 +80,8 @@ def test_notify_failure_is_recorded_without_the_token(settings, clock, conn):
         ("{title: t, bogus: 1}", "unknown notify key 'bogus'"),
         ("{title: t, priority: urgent}", "priority"),
         ("{title: t, tags: x}", "tags"),
+        ("{title: t, bypass_mode: yes please}", "bypass_mode"),
+        ("{title: t, bypass_mode: '{{ x }}'}", "bypass_mode"),
         ("[a]", "mapping"),
     ],
 )

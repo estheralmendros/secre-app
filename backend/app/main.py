@@ -17,6 +17,7 @@ from app.agenda.config import load_calendar_config
 from app.agenda.service import CALENDAR_HTTP_TIMEOUT_S, CalendarService
 from app.api import auth as auth_api
 from app.api import calendar as calendar_api
+from app.api import context as context_api
 from app.api import devices as devices_api
 from app.api import email as email_api
 from app.api import events as events_api
@@ -32,6 +33,7 @@ from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
 from app.config import Settings
 from app.context.config import EMPTY_CONTEXT_CONFIG, parse_context_config
+from app.context.plugin import register_provider
 from app.context.service import ContextService
 from app.mail import imap
 from app.mail.accounts import load_accounts
@@ -41,7 +43,7 @@ from app.rules.loader import EXAMPLE_DIR, RuleSet, RuleStore
 from app.rules.registry import JobContext, Registry, default_registry
 from app.rules.runner import RuleRunner, mark_interrupted_runs
 from app.rules.sidefile import SideFile
-from app.rules.wiring import make_on_change
+from app.rules.wiring import make_event_handler, make_on_change
 from app.scheduler import AssistantScheduler
 from app.search.config import DEFAULT_NIGHT_CRON, load_search_config
 from app.search.plugin import register_night_job
@@ -104,7 +106,12 @@ def create_app(
     def build_notifier(app: FastAPI) -> httpx.AsyncClient:
         http = httpx.AsyncClient()
         ntfy = NtfyClient(settings.ntfy_url, settings.ntfy_token, settings.ntfy_topic, http)
-        app.state.notifier = Notifier(ntfy, app.state.ws_hub, app.state.clock)
+        app.state.notifier = Notifier(
+            ntfy,
+            app.state.ws_hub,
+            app.state.clock,
+            mode_policy=lambda now: app.state.services["context"].policy(now),
+        )
         return http
 
     @contextlib.asynccontextmanager
@@ -152,7 +159,7 @@ def create_app(
             )  # before the consumer
             await asyncio.to_thread(app.state.rules.start)  # stale tmp cleanup, seeding, first load
             await asyncio.to_thread(_fix_interrupted_runs, settings)  # before the consumer starts
-            app.state.bus.set_default_handler(app.state.runner.handle_event)
+            app.state.bus.set_default_handler(make_event_handler(app))
             consumer = asyncio.create_task(app.state.bus.run())
             app.state.scheduler.pool = app.state.pool
             app.state.scheduler.start()  # after the consumer: catch-up events need it
@@ -247,6 +254,7 @@ def create_app(
     app.state.services["context"] = ContextService(
         lambda: app.state.pool, app.state.context_file, app.state.bus, app.state.clock
     )
+    register_provider(app.state.registry, app.state.services["context"])
 
     def job_context(now) -> JobContext:
         return JobContext(
@@ -281,6 +289,7 @@ def create_app(
     app.include_router(email_api.status_router)
     app.include_router(email_api.inbox_router)
     app.include_router(calendar_api.router)
+    app.include_router(context_api.router)
     app.include_router(search_api.router)
     app.include_router(ws_api.router)
     return app

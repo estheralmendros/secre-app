@@ -11,6 +11,7 @@ import httpx
 import pytest
 import respx
 
+from app.api.deps import db_slot
 from app.rules import conditions
 from app.rules.runner import INTERRUPTED, insert_rule_event, insert_rule_run, mark_interrupted_runs
 from tests.conftest import FakeClock
@@ -444,3 +445,65 @@ def test_runner_passes_pool_db_slot_and_services_to_actions(settings, clock, con
 
 def test_app_state_services_starts_with_context_only(app):
     assert set(app.state.services) == {"context"}  # the others are created by the lifespan
+
+
+# --- phone context (prd2 section 1.2) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dry", [True, False])
+def test_template_renders_the_current_mode(settings, clock, conn, dry):
+    text = rule_text(
+        "modo", then='- test.record: {m: "{{ context.mode }}"}', extra=f"dry_run: {dry}\n".lower()
+    )
+    settings.rules_dir.mkdir(parents=True, exist_ok=True)
+    (settings.rules_dir / "context.yml").write_text("modes:\n  casa: {}\n", encoding="utf-8")
+    app = build_app(settings, clock, {"modo": text})
+    app.state.context_file.reload()
+    asyncio.run(
+        app.state.services["context"].set_mode(
+            "casa", manual=True, until=None, origin="test", device_id=None, db_slot=lambda: db_slot(app)
+        )
+    )
+    handle(app, ev())
+    (run,) = runs(conn)
+    assert run["result"]["actions"][0]["params"] == {"m": "casa"}
+
+
+def test_context_template_without_mode_renders_none(settings, clock, conn):
+    text = rule_text("modo", then='- test.record: {m: "{{ context.mode }}"}')
+    app = build_app(settings, clock, {"modo": text})
+    handle(app, ev())
+    (run,) = runs(conn)
+    assert run["result"]["actions"][0]["params"] == {"m": "None"}
+
+
+@respx.mock
+def test_a_suppressed_notify_marks_the_run_entry(settings, clock, conn):
+    route = respx.post("http://127.0.0.1:8002").mock(return_value=httpx.Response(200, json={"id": "x"}))
+    settings.rules_dir.mkdir(parents=True, exist_ok=True)
+    (settings.rules_dir / "context.yml").write_text(
+        "modes:\n  no-molestar: {min_priority: high}\n", encoding="utf-8"
+    )
+    app = build_app(settings, clock, {"r": rule_text("r", then="- notify: {title: hola}")})
+    app.state.context_file.reload()
+    asyncio.run(
+        app.state.services["context"].set_mode(
+            "no-molestar", manual=True, until=None, origin="t", device_id=None, db_slot=lambda: db_slot(app)
+        )
+    )
+    handle(app, ev())
+    (run,) = runs(conn)
+    (entry,) = run["result"]["actions"]
+    assert not route.called
+    assert run["status"] == "ok"
+    assert entry["suppressed"] is True and entry["suppressed_mode"] == "no-molestar"
+    assert entry["detail"] == {"ntfy_id": None}
+
+
+@respx.mock
+def test_a_pushed_notify_has_no_suppressed_marker(settings, clock, conn):
+    respx.post("http://127.0.0.1:8002").mock(return_value=httpx.Response(200, json={"id": "x"}))
+    app = build_app(settings, clock, {"r": rule_text("r", then="- notify: {title: hola}")})
+    handle(app, ev())
+    (run,) = runs(conn)
+    assert "suppressed" not in run["result"]["actions"][0]

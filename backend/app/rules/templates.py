@@ -59,8 +59,11 @@ def compile_params(params: Any, path: str = "") -> Any:
     return params
 
 
-def build_context(event: Event, rule: Rule, now: datetime) -> dict[str, Any]:
+def build_context(
+    event: Event, rule: Rule, now: datetime, extras: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     ctx: dict[str, Any] = dict(event.data)
+    ctx.update(extras or {})  # provider values shadow event data of the same name
     ctx["event"] = event.to_json()
     ctx["now"] = now
     ctx["rule"] = {"id": rule.id, "description": rule.description}

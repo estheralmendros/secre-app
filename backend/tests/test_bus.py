@@ -4,6 +4,7 @@ import logging
 
 import anyio
 import pytest
+from fastapi.testclient import TestClient
 
 from app.bus import EVENT_TYPE_RE, BusFull, Event, EventBus, is_valid_event_type
 
@@ -163,3 +164,106 @@ def test_the_bus_survives_a_second_event_loop_and_keeps_queued_events():
     bus.publish(ev("a.queued_between"))
     asyncio.run(cycle("a.two"))
     assert seen == ["a.one", "a.queued_between", "a.two"]
+
+
+# --- make_event_handler (specs/phone-signals/prd2.md section 1.4) -------------------------------------
+
+CASA_RULE = """\
+id: en-casa
+when: email.received
+if: {context: {network: casa}}
+then:
+  - test.record: {n: "{{ context.network }}"}
+"""
+WIFI_RULE = """\
+id: wifi
+when: context.wifi_connected
+if: {context: {network: casa}}
+then:
+  - test.record: {}
+"""
+
+
+def _handler_app(settings, clock, files):
+    from tests.rules_runtime import build_app
+
+    settings.rules_dir.mkdir(parents=True, exist_ok=True)
+    (settings.rules_dir / "context.yml").write_text(
+        "networks:\n  - {ssid: MiCasa, name: casa}\nmodes:\n  casa: {}\n", encoding="utf-8"
+    )
+    app = build_app(settings, clock, files)
+    app.state.context_file.reload()
+    return app
+
+
+def _run_handler(app, *events):
+    from app.rules.wiring import make_event_handler
+
+    handler = make_event_handler(app)
+
+    async def go():
+        for e in events:
+            await handler(e)
+
+    asyncio.run(go())
+
+
+def test_context_event_updates_state_before_rules_are_evaluated(settings, clock, conn):
+    from tests.rules_runtime import runs
+
+    app = _handler_app(settings, clock, {"wifi": WIFI_RULE})
+    _run_handler(app, ev("context.wifi_connected", ssid="MiCasa"))
+    assert [r["status"] for r in runs(conn)] == ["ok"]  # the rule saw network=casa
+    assert app.state.services["context"].snapshot(clock()).network.value == "casa"
+
+
+def test_context_changed_is_published_behind_the_current_event(settings, clock):
+    app = _handler_app(settings, clock, {})
+    _run_handler(app, ev("context.wifi_connected", ssid="MiCasa"))
+    assert app.state.bus._queue.qsize() == 1
+    queued = app.state.bus._queue.get_nowait()
+    assert queued.type == "context.changed"
+    assert queued.data["key"] == "network" and queued.data["new"] == "casa"
+    assert queued.data["source"] == "auto"
+
+
+def test_context_changed_events_do_not_touch_the_state(settings, clock, monkeypatch):
+    app = _handler_app(settings, clock, {})
+    svc = app.state.services["context"]
+
+    async def boom(*a, **k):
+        raise AssertionError("apply_event must not run for context.changed")
+
+    monkeypatch.setattr(svc, "apply_event", boom)
+    _run_handler(app, ev("context.changed", key="mode", old=None, new="casa", source="auto", origin="x"))
+
+
+def test_failing_context_handler_still_lets_rules_run(settings, clock, conn, monkeypatch, caplog):
+    from tests.rules_runtime import runs
+
+    app = _handler_app(
+        settings, clock, {"r": "id: r\nwhen: context.wifi_connected\nthen:\n  - test.record: {}\n"}
+    )
+
+    async def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(app.state.services["context"], "apply_event", boom)
+    with caplog.at_level(logging.ERROR):
+        _run_handler(app, ev("context.wifi_connected", ssid="MiCasa"))
+    assert [r["status"] for r in runs(conn)] == ["ok"]
+    assert any("context" in r.getMessage() for r in caplog.records)
+
+
+def test_voice_command_is_a_noop_and_rules_still_run(settings, clock, conn):
+    from tests.rules_runtime import runs
+
+    app = _handler_app(settings, clock, {"v": "id: v\nwhen: voice.command\nthen:\n  - test.record: {}\n"})
+    _run_handler(app, ev("voice.command", text="hola"))
+    assert [r["status"] for r in runs(conn)] == ["ok"]
+
+
+def test_lifespan_installs_the_handler_as_default(app):
+    with TestClient(app):
+        assert app.state.bus._default is not None
+        assert app.state.bus._default != app.state.runner.handle_event

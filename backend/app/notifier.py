@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import datetime as dt
 import logging
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from app.timeutil import iso_utc
+
+if TYPE_CHECKING:  # context.config imports PRIORITIES from here
+    from app.context.service import ModePolicy
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +27,30 @@ WS_OVER_CAP = 1013
 WS_SEND_FAILED = 1011
 
 PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5}
+
+
+@dataclass(frozen=True)
+class NotifyRecord:
+    title: str
+    priority: str
+    suppressed: bool
+    mode: str | None
+
+
+_records: contextvars.ContextVar[list[NotifyRecord] | None] = contextvars.ContextVar(
+    "notify_records", default=None
+)
+
+
+@contextlib.contextmanager
+def record_notifications() -> Iterator[list[NotifyRecord]]:
+    """Collect a ``NotifyRecord`` per ``Notifier.notify`` call made (in this task) inside the block."""
+    records: list[NotifyRecord] = []
+    token = _records.set(records)
+    try:
+        yield records
+    finally:
+        _records.reset(token)
 
 
 class NotifyError(Exception):
@@ -142,10 +171,26 @@ class WsHub:
 
 
 class Notifier:
-    def __init__(self, ntfy: NtfyClient, hub: WsHub, clock: Callable[[], dt.datetime]):
+    def __init__(
+        self,
+        ntfy: NtfyClient,
+        hub: WsHub,
+        clock: Callable[[], dt.datetime],
+        mode_policy: Callable[[dt.datetime], ModePolicy | None] | None = None,
+    ):
         self.ntfy = ntfy
         self.hub = hub
         self._clock = clock
+        self.mode_policy = mode_policy
+
+    def _active_policy(self) -> ModePolicy | None:
+        if self.mode_policy is None:
+            return None
+        try:
+            return self.mode_policy(self._clock())
+        except Exception:
+            log.exception("mode policy failed; notifying as if there were no mode")
+            return None
 
     async def notify(
         self,
@@ -155,26 +200,43 @@ class Notifier:
         tags: Sequence[str] = (),
         topic: str | None = None,
         rule: str | None = None,
+        *,
+        bypass_mode: bool = False,
     ) -> str:
         """ntfy publish + WebSocket broadcast. The broadcast happens even when ntfy fails; the
-        NotifyError is then re-raised so the caller can record it."""
+        NotifyError is then re-raised so the caller can record it. In a mode whose minimum priority is
+        above ``priority`` (unless ``bypass_mode``) ntfy is skipped, the broadcast is marked suppressed
+        and ``""`` is returned."""
+        policy = None if bypass_mode else self._active_policy()
+        suppressed = (
+            policy is not None
+            and priority in PRIORITIES  # an unknown one is left for ntfy.publish to reject
+            and PRIORITIES[priority] < PRIORITIES[policy.min_priority]
+        )
+        mode = policy.mode if suppressed and policy is not None else None
+        collector = _records.get()
+        if collector is not None:
+            collector.append(NotifyRecord(title, priority, suppressed, mode))
         error: NotifyError | None = None
         message_id = ""
-        try:
-            message_id = await self.ntfy.publish(title, body, priority, tags, topic)
-        except NotifyError as e:
-            error = e
-        await self.hub.broadcast(
-            {
-                "type": "notification",
-                "ts": iso_utc(self._clock()),
-                "rule": rule,
-                "title": title,
-                "body": body,
-                "priority": priority,
-                "tags": list(tags),
-            }
-        )
+        if not suppressed:
+            try:
+                message_id = await self.ntfy.publish(title, body, priority, tags, topic)
+            except NotifyError as e:
+                error = e
+        message = {
+            "type": "notification",
+            "ts": iso_utc(self._clock()),
+            "rule": rule,
+            "title": title,
+            "body": body,
+            "priority": priority,
+            "tags": list(tags),
+            "suppressed": suppressed,
+        }
+        if suppressed:
+            message["mode"] = mode
+        await self.hub.broadcast(message)
         if error is not None:
             raise error
         return message_id
@@ -182,6 +244,6 @@ class Notifier:
     async def alert(self, title: str, body: str) -> None:
         """System alert (e.g. backup failure): high priority; a failure is logged and swallowed."""
         try:
-            await self.notify(title, body, priority="high", tags=["warning"], rule=None)
+            await self.notify(title, body, priority="high", tags=["warning"], rule=None, bypass_mode=True)
         except Exception as e:
             log.error("could not send system alert %r: %s", title, e)

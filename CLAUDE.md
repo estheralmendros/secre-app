@@ -50,10 +50,10 @@ backend/app/
   backup.py      snapshot, run_backup (age-encrypted), rotate; builtin_jobs.py = backup/prune jobs
   cli.py         python -m app.cli
   rules/         model, registry, conditions, templates, engine (pure); loader (`RESERVED_FILES`: `context.yml`/`commands.yml` in the rules dir are not rules), sidefile (`SideFile`: seeded, live-reloaded, keep-last-valid YAML), runner, wiring (I/O); actions/ notify, webhook, rule_toggle
-  context/       config (context.yml), state (pure: effective, plan_*, diff), store (SQL), service (`ContextService`: lock-free cache, writer lock, `context.changed`; `app.state.services["context"]`)
-  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar, search
+  context/       config (context.yml), state (pure: effective, plan_*, diff), store (SQL), service (`ContextService`: lock-free cache, writer lock; `services["context"]`), plugin (`context` condition/provider; `rules/wiring.make_event_handler` applies `context.*` events before rules)
+  api/           errors, deps, guard (pure ASGI), schemas, health, auth, devices, events, lists, rules, runs, ws, email, calendar, search, context
   mail/          accounts, imap (aioimaplib seam), imap_utf7, parse, classifier, connector, mailbox, service, store, digest, plugin
-  search/        config (search.yml), scanner, extract, query, store (search.db), indexer (niced subprocess), reconcile, watcher, links (signed doc links), service (own `slot()` limiter for search.db, never main `db_slot`), plugin (jobs, `search.run`); migrations/
+  search/        config, scanner, extract, query, store (search.db), indexer (niced subprocess), reconcile, watcher, links, service (own `slot()` limiter, never `db_slot`), plugin; migrations/
   agenda/        config, google, oauth, model, store, service, slots, related, starting, summary, plugin (read-only calendar sync)
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
 deploy/          assistant.service, hardening/, *.example (env, email-accounts, calendar, search.yml), assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
@@ -76,10 +76,10 @@ deploy/          assistant.service, hardening/, *.example (env, email-accounts, 
   takes `now` as a parameter. Never hold a cursor past the request.
 - `context.changed` is reserved (`api/events.py` `RESERVED_EVENT_TYPES`, 422); only `ContextService` publishes it.
 - The `events` table belongs to the calendar feature (`app/agenda/`): other features may read it, never create or write it. Single user, many devices.
+- `Notifier.notify` applies the mode policy (below `min_priority`: no ntfy push, WS gets `suppressed`); `alert()`/`bypass_mode` skip it.
 - Must run on **Python 3.11 and SQLite 3.40** (Pi OS Bookworm): no 3.12+ syntax, no `UPDATE ... AS alias`.
-  Ruff: line length 110, `py311`. Runtime deps: exactly the 12 packages of `requirements.txt`
-  (pinned with their closure in `constraints.txt`, plus `ruamel.yaml.clib` for Python < 3.13; `requirements.txt`
-  adds a win32-only `tzdata`; regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
+  Ruff: line 110, `py311`. Runtime deps: exactly the 12 of `requirements.txt` (closure pinned in `constraints.txt`;
+  regenerate when requirements change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
 - The search index `search.db` is a separate, rebuildable SQLite file (own migrations in `app/search/migrations/`,
   not in backups); search reads `emails`/`events` and never writes `assistant.db`.
@@ -118,8 +118,8 @@ make a rule invalid; the loader keeps the last valid version, reloads live. Exam
 
 ## Restore a backup
 
-Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`), stop the service, copy
-`assistant.db` (600, owner `assistant`) + `rules/` over `/var/lib/assistant/`, delete `-wal`/`-shm`, `sudo assistant-cli migrate`, start. Email/calendar/search config and `search.db` are not in the backup. Steps: `deploy/INSTALL.md`.
+Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`), then follow `deploy/INSTALL.md`
+(stop, copy `assistant.db` + `rules/`, drop `-wal`/`-shm`, `assistant-cli migrate`, start). Feature configs and `search.db` are not backed up.
 
 ## Testing approach
 

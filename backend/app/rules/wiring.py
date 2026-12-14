@@ -8,10 +8,12 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI
 
+from app.api.deps import db_slot
+from app.bus import Event
 from app.rules.loader import RuleSet
 
 log = logging.getLogger(__name__)
@@ -47,3 +49,22 @@ def make_on_change(app: FastAPI) -> Callable[[RuleSet], None]:
             log.error("applying the ruleset took more than %ss; it will be applied late", APPLY_TIMEOUT_S)
 
     return on_change
+
+
+def make_event_handler(app: FastAPI) -> Callable[[Event], Awaitable[None]]:
+    """The bus default handler: context state first, then the voice dispatcher, then the rules.
+
+    A failure in the first two steps is logged and never prevents the rules from running. The
+    ``context.changed`` events that ``apply_event`` publishes queue behind the current event."""
+
+    async def handle_event(event: Event) -> None:
+        if event.type.startswith("context.") and event.type != "context.changed":
+            try:
+                await app.state.services["context"].apply_event(event, lambda: db_slot(app))
+            except Exception:
+                log.exception("context update failed for event %s", event.type)
+        # voice.command: the dispatcher plugs in here (prd3.md); like the step above, its failures must be
+        # logged and must not reach the rules.
+        await app.state.runner.handle_event(event)
+
+    return handle_event
