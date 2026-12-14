@@ -169,3 +169,17 @@ def inbox_page(
     more = len(rows) > limit
     items = [{**dict(r), "labels": json.loads(r["labels"])} for r in rows[:limit]]
     return items, items[-1]["id"] if more else None
+
+
+SENDER_CANDIDATES_MAX = 2000
+
+
+def recent_for_lookup(
+    conn: sqlite3.Connection, since: dt.datetime, limit: int = SENDER_CANDIDATES_MAX
+) -> list[sqlite3.Row]:
+    """Newest-first header fields of recent, non-duplicate mail of every level (sender lookup)."""
+    return conn.execute(
+        "SELECT id, from_name, from_addr, subject, received_at, level FROM emails "
+        "WHERE received_at >= ? AND duplicate_of IS NULL ORDER BY received_at DESC, id DESC LIMIT ?",
+        (iso_utc(since), limit),
+    ).fetchall()

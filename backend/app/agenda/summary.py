@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from app.agenda.slots import FreeSlot, local_hhmm
+from app.timeutil import MADRID
 
 if TYPE_CHECKING:
+    from app.agenda.related import EmailCandidate
     from app.agenda.store import DayItem, DayView
 
 LINE_MAX_CHARS = 100
@@ -53,6 +55,7 @@ def format_summary(
     slots: Sequence[FreeSlot] | None,
     min_minutes: int,
     vip: VipPending | None,
+    is_today: bool = True,
 ) -> tuple[str, str]:
     title = f"Agenda del {WEEKDAYS_ES[day.weekday()]} {day.day} de {MONTHS_ES[day.month - 1]}"
 
@@ -63,7 +66,7 @@ def format_summary(
     if len(view.all_day) > ALL_DAY_MAX:
         tail.append(f"+{len(view.all_day) - ALL_DAY_MAX} más")
     if slots is None:
-        tail.append("Hoy no hay horario laboral")
+        tail.append("Hoy no hay horario laboral" if is_today else "No hay horario laboral ese día")
     elif not slots:
         tail.append(f"Sin huecos libres de {min_minutes} min o más")
     else:
@@ -81,7 +84,7 @@ def format_summary(
 
     total = len(view.timed)
     if total == 0:
-        head = ["Sin reuniones hoy"]
+        head = ["Sin reuniones hoy" if is_today else "Sin reuniones"]
         meetings: list[str] = []
     else:
         head = [f"Reuniones ({total}):"]
@@ -101,3 +104,59 @@ def format_summary(
     if len(body.encode()) > BODY_MAX_BYTES:
         body = body.encode()[:BODY_MAX_BYTES].decode(errors="ignore")
     return title, body
+
+
+def _day_title(day: dt.date) -> str:
+    return f"{WEEKDAYS_ES[day.weekday()]} {day.day} de {MONTHS_ES[day.month - 1]}"
+
+
+def _fit(lines: list[str]) -> str:
+    while _size(lines) > BODY_MAX_BYTES and len(lines) > 1:
+        lines.pop()
+    body = "\n".join(lines)
+    if len(body.encode()) > BODY_MAX_BYTES:
+        body = body.encode()[:BODY_MAX_BYTES].decode(errors="ignore")
+    return body
+
+
+def format_free_slots(
+    day: dt.date,
+    today: dt.date,
+    part: str | None,
+    slots: Sequence[FreeSlot] | None,
+    min_minutes: int,
+) -> tuple[str, str]:
+    """Free-slot answer for ``calendar.free_slots``; ``slots is None`` means a non-working day."""
+    title = "Huecos libres: " + ("hoy, " if day == today else "") + _day_title(day)
+    if part:
+        title += f" ({part})"
+    if slots is None:
+        return title, "No hay horario laboral ese día (prueba con «por la mañana» o «por la tarde»)"
+    if not slots:
+        return title, f"Sin huecos libres de {min_minutes} min o más"
+    lines = [f"{local_hhmm(s.start, day)}-{local_hhmm(s.end, day)} ({s.minutes} min)" for s in slots]
+    return title, _fit(lines)
+
+
+def _starts_in(minutes: int) -> str:
+    if minutes < 60:
+        return f"{max(minutes, 0)} min"
+    return f"{minutes // 60} h {minutes % 60} min"
+
+
+def format_next(item: DayItem | None, related: Sequence[EmailCandidate], now: dt.datetime) -> tuple[str, str]:
+    """Answer for ``calendar.next``; ``item is None`` means no meeting left today."""
+    if item is None:
+        return "Agenda", "No te quedan reuniones hoy."
+    day = item.start.astimezone(MADRID).date()
+    start = local_hhmm(item.start, day)
+    title = _cut(f"Próxima reunión: {start} {item.title or '(sin título)'}")
+    when = f"{start}-{local_hhmm(item.end, day)}"
+    if item.location:
+        when += f" · {item.location}"
+    minutes = int((item.start - now).total_seconds() // 60)
+    lines = [_cut(when), f"Empieza en {_starts_in(minutes)}"]
+    if related:
+        lines.append("Correos relacionados:")
+        lines.extend(_cut(f"{r.from_name or r.from_addr} — {r.subject}") for r in related)
+    return title, _fit(lines)

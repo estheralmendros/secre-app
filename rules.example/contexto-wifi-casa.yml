@@ -1,0 +1,14 @@
+# Al conectarse a la Wi-Fi de casa (red "casa" de context.yml), entre las 07:00 y las 22:00, pasa al modo
+# casa. La ventana evita que una reconexión a las 23:00 acabe con el no-molestar de contexto-noche; si
+# cambias las horas de la noche, edita también contexto-noche y contexto-manana. Empieza en dry_run.
+id: contexto-wifi-casa
+description: Switch to the casa mode when the phone joins the home Wi-Fi during the day
+enabled: true
+dry_run: true
+when: context.wifi_connected
+if:
+  all:
+    - context: {network: casa}
+    - time: {between: ["07:00", "22:00"]}
+then:
+  - context.set_mode: {mode: casa}

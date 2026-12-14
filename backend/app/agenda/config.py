@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # same order as date.weekday()
 MAX_CALENDARS = 10
+MAX_DAYS_AHEAD = 29  # last day (from today) that the API and the actions may look at
 CALENDAR_ID_MAX = 256
 MinuteRange = tuple[int, int]  # minutes since local midnight, start < end, end <= 1440
 

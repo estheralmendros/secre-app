@@ -1,4 +1,4 @@
-"""Email feature plugin: six rule actions and the ``email:prune`` job (specs/email-triage/prd3.md)."""
+"""Email feature plugin: seven rule actions and the ``email:prune`` job (specs/email-triage/prd3.md)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from app import builtin_jobs, db
-from app.mail import digest, store
+from app.mail import digest, lookup, store
 from app.mail.accounts import folder_problem, is_forbidden_folder
 from app.mail.digest import DigestItem
 from app.mail.mailbox import EmailRef, MailboxClient, MailboxError
@@ -19,6 +19,7 @@ from app.rules.actions import ActionError
 from app.rules.model import RuleError
 from app.rules.registry import ActionContext, JobContext, Registry
 from app.timeutil import iso_utc
+from app.voice.normalize import fold
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,16 @@ def _empty_validator(action: str):
             raise RuleError(f"unknown {action} key '{key}'")
 
     return validate
+
+
+def _from_validator(params: Any) -> None:
+    if not isinstance(params, Mapping):
+        raise RuleError("email.from needs a mapping like {quien: Ana}")
+    for key in params:
+        if key != "quien":
+            raise RuleError(f"unknown email.from key '{key}'")
+    if not isinstance(params.get("quien"), str):
+        raise RuleError("email.from needs a string 'quien'")
 
 
 # ---- helpers ---------------------------------------------------------------------------------------
@@ -220,6 +231,30 @@ async def archived_summary_execute(params: Mapping[str, Any], ctx: ActionContext
     return {"count": len(rows), "sent": True}
 
 
+async def from_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str, Any]:
+    service = ctx.services.get("email")
+    if service is None or not service.enabled:
+        raise ActionError("email disabled")
+    quien = " ".join(str(params["quien"]).split())
+    needle = fold(quien)
+    if not needle:
+        await ctx.notifier.notify(
+            "Correo",
+            "¿De quién? Di, por ejemplo, «correos de Ana».",
+            "default",
+            ["incoming_envelope"],
+            None,
+            rule=ctx.rule.id,
+        )
+        raise ActionError("empty sender")
+    since = ctx.now - dt.timedelta(days=lookup.LOOKUP_DAYS)
+    rows = await _db(ctx, lambda conn: store.recent_for_lookup(conn, since))
+    matches = lookup.match_sender(rows, needle)
+    title, body = lookup.format_from(quien, matches, ctx.now)
+    await ctx.notifier.notify(title, body, "default", ["incoming_envelope"], None, rule=ctx.rule.id)
+    return {"matches": len(matches), "shown": min(len(matches), lookup.SHOWN_MAX)}
+
+
 # ---- prune job -------------------------------------------------------------------------------------
 
 
@@ -251,4 +286,5 @@ def register(registry: Registry) -> None:
         archived_summary_execute,
         15,
     )
+    registry.register_action("email.from", _from_validator, from_execute, 10)
     registry.register_job("email:prune", prune_job, cron="50 3 * * *")

@@ -73,8 +73,8 @@ def scenario(settings, clock, tmp_path, *, live):
     s = dataclasses.replace(settings, email_accounts_path=path)
     s.rules_dir.mkdir(parents=True, exist_ok=True)
     for f in EXAMPLES.glob("*.yml"):
-        if f.name in RESERVED_FILES:
-            continue  # side files are seeded by the app
+        if f.name in RESERVED_FILES or f.name.startswith("contexto-"):
+            continue  # side files are seeded by the app; the context rules would change the mode
         text = f.read_text(encoding="utf-8")
         if live:
             assert text.count("dry_run: true") == 1, f.name

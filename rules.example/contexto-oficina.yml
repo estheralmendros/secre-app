@@ -1,0 +1,10 @@
+# Al llegar a la oficina (geovalla "oficina") avisa de la próxima reunión de hoy. Empieza en dry_run.
+id: contexto-oficina
+description: Announce the next meeting when arriving at the office
+enabled: true
+dry_run: true
+when: context.geofence_enter
+if:
+  context: {location: oficina}
+then:
+  - calendar.next: {}

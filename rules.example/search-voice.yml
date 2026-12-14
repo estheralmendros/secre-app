@@ -1,5 +1,6 @@
 # Búsqueda por voz: el teléfono publica {"type": "voice.search", "data": {"q": "<lo dicho>"}} y
 # recibes los 5 mejores resultados por ntfy. Empieza en dry_run: cámbialo a false cuando confíes en ella.
+# El comando «busca …» de commands.yml lo sustituye; usa uno de los dos.
 id: search-voice
 description: Search the index with the text of a voice command and push the top hits
 enabled: true

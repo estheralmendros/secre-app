@@ -175,6 +175,58 @@ settings live in `/etc/assistant/search.yml` (`root:assistant`, mode 640; create
 10. **Turning it off**: comment out `folders:` and restart (mail/event search keeps working); delete
     `search.db*` to free the space.
 
+## Phone signals (context and voice)
+
+The phone reports Wi-Fi, location and alarm events; rules switch the mode (casa, trabajo, no-molestar) and
+a voice command ("qué tengo mañana") runs actions and answers on the phone. No new package, secret,
+env var or unit setting.
+
+1. **Upgrading**: deploy. On restart `context.yml` and `commands.yml` appear in `/var/lib/assistant/rules/`
+   (seeded, owner `assistant`, included in the backup with `rules/`). Edit
+   `sudo -u assistant nano /var/lib/assistant/rules/context.yml`: real SSIDs, places and modes. Check
+   `GET /api/v1/context` (`config.error` must be null) and `GET /api/v1/voice/commands`.
+2. **Example rules** (the rules dir is not seeded again): copy the `contexto-*.yml` you want, e.g.
+   `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/contexto-*.yml
+   /var/lib/assistant/rules/`. Watch `GET /api/v1/runs?rule=contexto-noche`, then set `dry_run: false`.
+   If you use `contexto-alarma`, disable `calendario-resumen-manana` (two summaries otherwise).
+3. **Tasker** (`tailscale serve` adds the `Tailscale-User-Login` header; Tasker only sends
+   `Authorization: Bearer <token>` from `assistant-cli pair` and `Content-Type: application/json` to
+   `https://<pi>.<tailnet>.ts.net:8443`):
+
+   | Tasker profile | Body of `POST /api/v1/events` |
+   |---|---|
+   | State Wifi Connected (any SSID) | `{"type":"context.wifi_connected","data":{"ssid":"<SSID variable>"}}` |
+   | Location enter "oficina" | `{"type":"context.geofence_enter","data":{"place":"oficina"}}` |
+   | Location exit "oficina" | `{"type":"context.geofence_exit","data":{"place":"oficina"}}` |
+   | Event "Alarm Done" | `{"type":"context.alarm_dismissed","data":{}}` |
+
+   The SSID variable name depends on the Tasker version (check the variables of the Wifi Connected
+   state). Voice task:
+
+   ```
+   [Widget / Assistant shortcut] -> Task "Asistente"
+     1. Get Voice                         -> %VOICE   (Android dictation, es-ES)
+     2. HTTP Request  POST https://<pi>:8443/api/v1/voice
+                      Headers: Authorization: Bearer <token>
+                               Content-Type: application/json
+                      Body:    {"text":"%VOICE"}          Timeout: 30 s
+     3. If %http_response_code = 200
+          Flash / Popup  %http_data.answer.title  +  %http_data.answer.body
+        Else
+          Flash "Asistente no disponible (%http_response_code)"
+   ```
+
+   The popup shows the answer, e.g. "Agenda del martes 15 de diciembre", the meetings and the free slots.
+   A `"` in the dictated text breaks the JSON body; dictation rarely produces one, and the request then
+   fails with 422 (shown by the Else branch).
+4. **Adding a command**: edit `commands.yml`, save, call `GET /api/v1/voice/commands`; an error keeps the
+   previous commands working. Remember: the whole phrase must match, the first match wins and every
+   example must match its own pattern.
+5. **Modes and notifications**: below the mode's `min_priority` nothing reaches ntfy (the app's WebSocket
+   still gets it, marked `suppressed`); use `priority: high` or `bypass_mode: true` in a `notify` that
+   must always ring; system alerts always ring. Expiries are silent (no `context.changed`), and two rules
+   on `context.changed` that set each other's mode can loop.
+
 ## Deploying
 
 `bash deploy/deploy.sh <pi-host>` (Linux/macOS/Git Bash; `SKIP_CHECKS=1` skips lint and tests) or

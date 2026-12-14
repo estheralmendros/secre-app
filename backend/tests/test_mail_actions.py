@@ -580,6 +580,7 @@ def test_registered_timeouts():
         "digest.add": 10,
         "digest.send": 15,
         "email.archived_summary": 15,
+        "email.from": 10,
     }
 
 
@@ -590,3 +591,110 @@ def test_accounts_file_with_forbidden_archive_folder_is_a_value_error(tmp_path):
     path.write_text(IMAP_ACCOUNTS.replace("Archivo", "Trash"), encoding="utf-8")
     with pytest.raises(ValueError):
         load_accounts(path, explicit=True)
+
+
+# ---- email.from (specs/phone-signals/prd4.md section 4) ----------------------------------------------
+
+
+def from_event(**data):
+    return Event("email.received", EVENT_TS, 1, data)  # a voice-style event: no email_id, any device
+
+
+def from_app(settings, clock, tmp_path, then="- email.from: {quien: Ana}", **kw):
+    return build(settings, clock, tmp_path, FakeImapServer(), then, **kw)
+
+
+def test_email_from_validation_and_timeout():
+    reg = registry_with_actions()
+    assert reg.get_action("email.from").timeout_s == 10
+
+    def parse(then):
+        return parse_rule(f"id: t\nwhen: email.received\nthen:\n  - {then}\n", "t.yml", reg)
+
+    parse("email.from: {quien: Ana}")
+    parse('email.from: {quien: "{{ who }}"}')
+    for bad in (
+        "email.from: {}",
+        "email.from: {quien: 3}",
+        "email.from: Ana",
+        "email.from: {quien: a, x: 1}",
+    ):
+        with pytest.raises(RuleError):
+            parse(bad)
+
+
+@respx.mock
+def test_email_from_lists_matches_newest_first_and_excludes_old_and_duplicates(
+    settings, clock, tmp_path, conn
+):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    server = FakeImapServer()
+    now = clock()
+    ago = lambda d, h=0: iso_utc(now - dt.timedelta(days=d, hours=h))  # noqa: E731
+    add_row(conn, server, from_name="Ana López", subject="Presupuesto Q1", level="vip", received_at=ago(1))
+    add_row(conn, server, from_name="Anabel", from_addr="b@x.com", subject="Fotos", received_at=ago(2))
+    add_row(conn, server, from_name="", from_addr="ana@x.com", subject="Re: acta", received_at=ago(3))
+    first = add_row(conn, server, from_name="Ana Vieja", received_at=ago(15))
+    add_row(conn, server, from_name="Ana Dup", received_at=ago(1), duplicate_of=first)
+    add_row(conn, server, from_name="Luis", received_at=ago(1))
+    app = from_app(settings, clock, tmp_path)
+    attach_email(app, tmp_path / "accounts.yml", server)
+    handle(app, from_event())
+    r = only_run(conn)
+    assert r["status"] == "ok", r["error"]
+    assert action(r)["detail"] == {"matches": 3, "shown": 3}
+    body = json.loads(route.calls[0].request.content)
+    assert body["title"] == "Correos de «Ana» (3)" and body["tags"] == ["incoming_envelope"]
+    lines = body["message"].split("\n")
+    assert lines[0].startswith("★ ") and "Ana López — Presupuesto Q1" in lines[0]
+    assert "Anabel — Fotos" in lines[1] and "ana@x.com — Re: acta" in lines[2]
+    assert server.calls == []
+
+
+@respx.mock
+def test_email_from_accent_insensitive_and_templated(settings, clock, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    add_row(conn, FakeImapServer(), from_name="Pepe Martínez", received_at=iso_utc(clock()))
+    app = from_app(settings, clock, tmp_path, '- email.from: {quien: "{{ who }}"}')
+    handle(app, from_event(who="MARTINEZ"))
+    assert action(only_run(conn))["detail"] == {"matches": 1, "shown": 1}
+    assert json.loads(route.calls[0].request.content)["title"] == "Correos de «MARTINEZ» (1)"
+
+
+@respx.mock
+def test_email_from_more_than_five_and_nothing(settings, clock, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    server = FakeImapServer()
+    for i in range(7):
+        add_row(conn, server, from_name="Ana", received_at=iso_utc(clock() - dt.timedelta(hours=i)))
+    app = from_app(settings, clock, tmp_path)
+    handle(app, from_event())
+    assert action(runs(conn)[0])["detail"] == {"matches": 7, "shown": 5}
+    assert json.loads(route.calls[0].request.content)["message"].endswith("+2 más")
+    app = from_app(settings, clock, tmp_path, "- email.from: {quien: zzz}")
+    handle(app, from_event())
+    assert action(runs(conn)[1])["detail"] == {"matches": 0, "shown": 0}
+    body = json.loads(route.calls[1].request.content)
+    assert (body["title"], body["message"]) == ("Correo", "No hay correos de «zzz» en los últimos 14 días.")
+
+
+@respx.mock
+def test_email_from_empty_sender_notifies_then_fails(settings, clock, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    app = from_app(settings, clock, tmp_path, '- email.from: {quien: "{{ who }}"}')
+    handle(app, from_event(who="  "))
+    r = only_run(conn)
+    assert r["status"] == "error" and action(r)["error"] == "empty sender"
+    assert json.loads(route.calls[0].request.content)["message"] == (
+        "¿De quién? Di, por ejemplo, «correos de Ana»."
+    )
+
+
+@respx.mock
+def test_email_from_disabled(settings, clock, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    app = from_app(settings, clock, tmp_path, accounts=None)
+    handle(app, from_event())
+    r = only_run(conn)
+    assert r["status"] == "error" and action(r)["error"] == "email disabled"
+    assert route.call_count == 0

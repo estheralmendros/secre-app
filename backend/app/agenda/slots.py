@@ -96,9 +96,13 @@ def day_slots(
     day: dt.date,
     now: dt.datetime | None,
     min_minutes: int | None = None,
+    ranges: tuple[MinuteRange, ...] | None = None,
 ) -> list[FreeSlot] | None:
-    """None on a non-working day; uses config.min_free_minutes when min_minutes is None."""
-    ranges = config.hours_for(day)
+    """None on a non-working day; uses config.min_free_minutes when min_minutes is None.
+
+    ``ranges`` replaces the configured working hours of ``day`` (e.g. a part of the day)."""
+    if ranges is None:
+        ranges = config.hours_for(day)
     if not ranges:
         return None
     minimum = config.min_free_minutes if min_minutes is None else min_minutes

@@ -1,0 +1,12 @@
+# A las 22:00 (Madrid) pasa al modo no-molestar: solo suenan los avisos de prioridad alta.
+# Empieza en dry_run: cámbialo a false cuando confíes en ella.
+id: contexto-noche
+description: Switch to no-molestar every night at 22:00
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "0 22 * * *"
+    timezone: Europe/Madrid
+then:
+  - context.set_mode: {mode: no-molestar}

@@ -1,0 +1,11 @@
+# A las 07:00 (Madrid) vuelve al modo casa y termina la noche. Empieza en dry_run.
+id: contexto-manana
+description: Switch back to casa every morning at 07:00
+enabled: true
+dry_run: true
+when:
+  schedule:
+    cron: "0 7 * * *"
+    timezone: Europe/Madrid
+then:
+  - context.set_mode: {mode: casa}

@@ -126,3 +126,77 @@ def test_four_byte_characters_stay_within_the_byte_budget():
     assert len(body.encode()) <= sm.BODY_MAX_BYTES
     assert "Reuniones (20):" in body
     assert "+" in body and "más" in body
+
+
+# ---- phone signals prd4 sections 1-3 -----------------------------------------------------------------
+
+
+def test_is_today_false_words_the_empty_cases_for_another_day():
+    empty = DayView(timed=(), all_day=())
+    _, body = sm.format_summary(WED, empty, None, 30, None, is_today=False)
+    assert body == "Sin reuniones\nNo hay horario laboral ese día"
+    _, body = sm.format_summary(WED, empty, None, 30, None)
+    assert body == "Sin reuniones hoy\nHoy no hay horario laboral"
+    title, _ = sm.format_summary(WED, empty, [], 30, None, is_today=False)
+    assert title == "Agenda del miércoles 16 de diciembre"
+
+
+def test_format_free_slots_part_of_day():
+    title, body = sm.format_free_slots(
+        WED + dt.timedelta(days=1), MON, "tarde", [slot((14, 0), (15, 30), WED + dt.timedelta(days=1)),
+                                                    slot((17, 0), (20, 0), WED + dt.timedelta(days=1))], 30
+    )  # fmt: skip
+    assert title == "Huecos libres: jueves 17 de diciembre (tarde)"
+    assert body == "14:00-15:30 (90 min)\n17:00-20:00 (180 min)"
+
+
+def test_format_free_slots_today_empty_and_non_working():
+    title, body = sm.format_free_slots(MON, MON, None, [], 30)
+    assert title == "Huecos libres: hoy, lunes 14 de diciembre"
+    assert body == "Sin huecos libres de 30 min o más"
+    sat = dt.date(2026, 12, 19)
+    title, body = sm.format_free_slots(sat, MON, None, None, 30)
+    assert title == "Huecos libres: sábado 19 de diciembre"
+    assert body == "No hay horario laboral ese día (prueba con «por la mañana» o «por la tarde»)"
+
+
+def test_format_free_slots_stays_within_the_byte_budget():
+    many = [
+        FreeSlot(at(0) + dt.timedelta(minutes=2 * i), at(0) + dt.timedelta(minutes=2 * i + 1))
+        for i in range(700)
+    ]
+    _, body = sm.format_free_slots(MON, MON, None, many, 1)
+    assert len(body.encode()) <= sm.BODY_MAX_BYTES
+
+
+def cand(name, addr, subject):
+    from app.agenda.related import EmailCandidate
+
+    return EmailCandidate(1, name, addr, subject, "2026-12-13T10:00:00Z")
+
+
+def test_format_next_with_related_emails():
+    item = timed("Daily", at(9, 30), at(10), "Meet")
+    related = [cand("Ana López", "a@x.com", "Presupuesto Q1"), cand("", "luis@x.com", "Re: acta del lunes")]
+    title, body = sm.format_next(item, related, at(9, 5))
+    assert title == "Próxima reunión: 09:30 Daily"
+    assert body == (
+        "09:30-10:00 · Meet\nEmpieza en 25 min\nCorreos relacionados:\n"
+        "Ana López — Presupuesto Q1\nluis@x.com — Re: acta del lunes"
+    )
+
+
+def test_format_next_without_location_related_and_hours():
+    item = timed("Revisión", at(11, 30), at(12))
+    title, body = sm.format_next(item, [], at(9, 0))
+    assert title == "Próxima reunión: 11:30 Revisión"
+    assert body == "11:30-12:00\nEmpieza en 2 h 30 min"
+    _, body = sm.format_next(item, [], at(10, 30))
+    assert "Empieza en 1 h 0 min" in body
+
+
+def test_format_next_none_and_cut_lines():
+    assert sm.format_next(None, [], at(9)) == ("Agenda", "No te quedan reuniones hoy.")
+    item = timed("T" * 200, at(9, 30), at(10))
+    title, _ = sm.format_next(item, [cand("A" * 200, "a@x", "s")], at(9))
+    assert len(title) <= sm.LINE_MAX_CHARS

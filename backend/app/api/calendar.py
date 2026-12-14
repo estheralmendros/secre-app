@@ -9,15 +9,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.agenda import store
-from app.agenda.config import CalendarConfig, format_ranges
+from app.agenda.config import MAX_DAYS_AHEAD, CalendarConfig, format_ranges
 from app.agenda.slots import FreeSlot, day_slots, local_hhmm
 from app.api.deps import get_conn, get_now
 from app.api.errors import ApiError, validation
 from app.timeutil import MADRID, iso_utc
 
 router = APIRouter(prefix="/api/v1/calendar", tags=["calendar"])
-
-MAX_DAYS_AHEAD = 29
 
 
 def _config(request: Request) -> CalendarConfig:

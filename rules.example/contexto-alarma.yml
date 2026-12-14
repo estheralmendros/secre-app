@@ -1,0 +1,11 @@
+# Al apagar la alarma termina la noche (modo casa automático) y envía la agenda de hoy aunque siga el
+# no-molestar (bypass_mode). Si la usas, desactiva calendario-resumen-manana: recibirías dos resúmenes.
+# Empieza en dry_run: cámbialo a false cuando confíes en ella.
+id: contexto-alarma
+description: Dismissing the alarm ends the night and sends today's agenda
+enabled: true
+dry_run: true
+when: context.alarm_dismissed
+then:
+  - context.set_mode: {mode: casa}
+  - calendar.summary: {bypass_mode: true}

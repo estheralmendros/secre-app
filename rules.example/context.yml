@@ -1,4 +1,8 @@
-# Redes Wi-Fi conocidas: el SSID exacto -> nombre de red (y lugar opcional).
+# Contexto del teléfono: redes Wi-Fi, lugares y modos. Se recarga solo al guardar; si hay un
+# error se conserva la última versión válida (míralo en GET /api/v1/context, config.error).
+
+# Redes Wi-Fi conocidas: el SSID exacto (distingue mayúsculas) -> nombre de red y lugar opcional.
+# Una red que no está aquí se considera "otra".
 networks:
   - ssid: "MiCasa_5G"
     name: casa
@@ -6,12 +10,20 @@ networks:
   - ssid: "Empresa-Corp"
     name: oficina
     location: oficina
-# Lugares (nombres de geovalla que envía el teléfono).
+
+# Lugares: nombres de geovalla que envía el teléfono (context.geofence_enter / _exit).
 places: [casa, oficina]
-# Modos: min_priority = prioridad mínima que se envía a ntfy en ese modo.
+
+# Modos: min_priority es la prioridad mínima que se envía a ntfy en ese modo
+# (min, low, default, high); por debajo no suena, pero la app (WebSocket) lo recibe como "suppressed".
+# aliases son otras formas de decir el modo por voz ("modo no molestar").
 modes:
   casa: {min_priority: min}
   trabajo: {min_priority: default}
   no-molestar: {min_priority: high, aliases: ["no molestar", "silencio"]}
+
+# Caducidad: pasadas estas horas sin noticias, la ubicación o la red se dan por desconocidas.
 ttl_hours: {location: 12, network: 12}
+
+# Duración máxima de un modo manual (p. ej. "modo no molestar durante 20 horas" se recorta a 12 h).
 override_max_hours: 12

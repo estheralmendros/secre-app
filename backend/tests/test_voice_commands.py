@@ -49,9 +49,50 @@ def test_empty_and_empty_list_are_valid(reg):
 
 def test_shipped_example_parses_with_default_registry(reg):
     cs = parse(EXAMPLE.read_text(encoding="utf-8"), reg)
-    assert [c.id for c in cs.commands] == ["busca"]
+    assert [c.id for c in cs.commands] == [
+        "busca",
+        "que-tengo",
+        "huecos",
+        "proxima-reunion",
+        "correos-de",
+        "modo-automatico",
+        "modo",
+    ]
     assert cs.commands[0].groups == ("q",)
     assert cs.commands[0].then[0].name == "search.run"
+
+
+SHIPPED_PHRASES = [
+    ("busca factura de la luz", "busca", {"q": "factura de la luz"}),
+    ("¿Qué tengo mañana?", "que-tengo", {"dia": "mañana"}),
+    ("qué tengo", "que-tengo", {"dia": ""}),
+    ("qué tengo el jueves", "que-tengo", {"dia": "el jueves"}),
+    ("hueco libre mañana", "huecos", {"cuando": "mañana"}),
+    ("huecos libres el jueves por la tarde", "huecos", {"cuando": "el jueves por la tarde"}),
+    ("Próxima reunión", "proxima-reunion", {}),
+    ("cuál es mi próxima reunión", "proxima-reunion", {}),
+    ("correos de Ana", "correos-de", {"quien": "Ana"}),
+    ("modo automático", "modo-automatico", {}),
+    ("modo casa", "modo", {"modo": "casa", "hasta": ""}),
+    ("modo no molestar hasta las 8", "modo", {"modo": "no molestar", "hasta": "hasta las 8"}),
+    ("modo trabajo durante 2 horas", "modo", {"modo": "trabajo", "hasta": "durante 2 horas"}),
+]
+
+
+@pytest.mark.parametrize(("phrase", "cid", "groups"), SHIPPED_PHRASES)
+def test_shipped_commands_resolve_phrases(reg, phrase, cid, groups):
+    cs = parse(EXAMPLE.read_text(encoding="utf-8"), reg)
+    m = match_command(cs, normalize(phrase))
+    assert m is not None and m.command.id == cid
+    assert dict(m.groups) == groups
+
+
+def test_shipped_examples_match_their_own_command(reg):
+    cs = parse(EXAMPLE.read_text(encoding="utf-8"), reg)
+    for c in cs.commands:
+        for ex in c.examples:
+            m = match_command(cs, normalize(ex))
+            assert m is not None and m.command.id == c.id, ex
 
 
 def test_parsed_command_fields(reg):

@@ -67,6 +67,10 @@ class ContextService:
 
     # --- reads: no I/O, no lock ------------------------------------------------------------------
 
+    @property
+    def config(self) -> ContextConfig:
+        return self._config.current
+
     def snapshot(self, now: dt.datetime) -> ContextSnapshot:
         config = self._config.current
         snap = state.effective(self._rows, config, now)

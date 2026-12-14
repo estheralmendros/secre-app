@@ -162,3 +162,14 @@ def test_day_slots_non_working_day_is_none_and_booked_day_is_empty():
     assert sl.day_slots(view, config(), D + dt.timedelta(days=1), None) is None
     full = DayView(timed=(item(at(8), at(19)),), all_day=())
     assert sl.day_slots(full, config(), D, None) == []
+
+
+def test_day_slots_ranges_override_replaces_working_hours():
+    sat = D + dt.timedelta(days=5)
+    view = DayView(timed=(item(at(15, day=sat), at(16, day=sat)),), all_day=())
+    assert sl.day_slots(view, config(), sat, None) is None
+    got = sl.day_slots(view, config(), sat, None, ranges=((14 * 60, 20 * 60),))
+    assert text(got, sat) == ["14:00-15:00", "16:00-20:00"]
+    # default unchanged on a working day; empty override means non-working
+    assert text(sl.day_slots(DayView((), ()), config(), D, None)) == ["09:00-14:00", "15:00-18:00"]
+    assert sl.day_slots(DayView((), ()), config(), D, None, ranges=()) is None

@@ -1,9 +1,46 @@
-# Comandos de voz: se prueban en orden y gana la primera frase que encaje entera.
-# El texto se normaliza (sin acentos, mayúsculas ni signos de puntuación) antes de comparar.
+# Comandos de voz: lista ordenada; gana el primero que encaje con la frase COMPLETA.
+# Sin tildes ni mayúsculas: «Qué tengo MAÑANA» = «que tengo mañana». Los grupos (?P<nombre>...)
+# están disponibles en las acciones como {{ nombre }}.
 commands:
   - id: busca
-    description: Busca en el índice local
+    description: Busca en documentos, correos y eventos
     pattern: "busca(?:r)? (?P<q>.+)"
     examples: ["busca factura de la luz", "buscar contrato alquiler"]
     then:
       - search.run: {q: "{{ q }}", limit: 5}
+  - id: que-tengo
+    description: Agenda de un día (hoy por defecto)
+    pattern: "qué tengo(?: (?P<dia>.+))?"
+    examples: ["qué tengo hoy", "qué tengo mañana", "qué tengo el jueves"]
+    then:
+      - calendar.summary: {day: "{{ dia }}"}
+  - id: huecos
+    description: Huecos libres de un día, opcionalmente por la mañana, tarde o noche
+    pattern: "huecos?(?: libres?)?(?: (?P<cuando>.+))?"
+    examples: ["hueco libre mañana", "huecos libres el jueves por la tarde"]
+    then:
+      - calendar.free_slots: {day: "{{ cuando }}"}
+  - id: proxima-reunion
+    description: Próxima reunión de hoy
+    pattern: "(?:cuál es )?(?:mi )?próxima reunión"
+    examples: ["próxima reunión", "cuál es mi próxima reunión"]
+    then:
+      - calendar.next: {}
+  - id: correos-de
+    description: Últimos correos de un remitente (14 días)
+    pattern: "(?:correos?|emails?) de (?P<quien>.+)"
+    examples: ["correos de Ana", "correo de Luis"]
+    then:
+      - email.from: {quien: "{{ quien }}"}
+  - id: modo-automatico
+    description: Quita el modo manual y vuelve al automático
+    pattern: "modo automático"
+    examples: ["modo automático"]
+    then:
+      - context.clear_override: {}
+  - id: modo
+    description: Fija un modo manual, con fin opcional
+    pattern: "modo (?P<modo>casa|trabajo|no molestar)(?: (?P<hasta>(?:hasta|durante) .+))?"
+    examples: ["modo casa", "modo no molestar hasta las 8", "modo trabajo durante 2 horas"]
+    then:
+      - context.set_mode: {mode: "{{ modo }}", until: "{{ hasta }}", manual: true}
