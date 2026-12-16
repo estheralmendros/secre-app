@@ -2,6 +2,38 @@
 
 Every release has an entry here; `backend/tests/test_version.py` checks that `version.txt` has one.
 
+## 0.5.0
+
+Phone signals: the phone reports Wi-Fi, location and alarm events and sends dictated Spanish text; the Pi keeps
+the context (location, network, mode) and answers voice commands from an ordered list of patterns, with no
+cloud AI.
+
+- Context: new events `context.wifi_connected` (SSID), `context.geofence_enter` / `context.geofence_exit`
+  (place) and `context.alarm_dismissed` through `POST /api/v1/events`. The state lives in the new
+  `context_state` table (migration `0004_context.sql`); location and network expire after a TTL, a manual mode
+  override can have an end time (capped by `override_max_hours`). Every change publishes `context.changed`,
+  which is reserved (422 if posted).
+- Config: `context.yml` in the rules dir (known SSIDs, places, modes with `min_priority` and voice aliases,
+  TTLs). It is a side file, not a rule: seeded from `rules.example/` when missing, reloaded live, and an
+  invalid edit keeps the last valid version and reports the error with its line in `config.error`.
+- API: `GET /api/v1/context`, `PUT /api/v1/context/mode` (optional `until`) and `DELETE /api/v1/context/mode`.
+- Rules: new `context` condition key and template value, actions `context.set_mode` and
+  `context.clear_override`. Five example rules `contexto-*` (night, morning, home Wi-Fi, office, alarm) are
+  seeded in `dry_run`.
+- Notifications follow the mode: below its `min_priority` nothing is pushed to ntfy and the WebSocket gets the
+  message marked `suppressed`. `notify` gains `bypass_mode: true`; system alerts always ring.
+- Voice: `POST /api/v1/voice` (`{"text"}`, answers synchronously with a title and body) and the
+  `voice.command` event; `GET /api/v1/voice/commands` shows the loaded commands and their config status.
+  Commands come from the side file `commands.yml` (ordered patterns with named groups, the whole phrase must
+  match, first match wins, every example must match its pattern). Text is normalized (case, accents,
+  spacing); no match gives a suggestion. Runs are recorded as `voice:<id>`.
+- Shipped commands: search, "qué tengo hoy/mañana/<día>", free slots, next meeting, "correos de <nombre>",
+  automatic mode and "modo <x> [hasta las ... | durante ...]". New actions `calendar.next` and `email.from`;
+  `calendar.summary` and `calendar.free_slots` accept a day; Spanish relative dates and times are parsed by
+  `relative_dates.py`.
+- Docs: INSTALL.md has a "Phone signals (context and voice)" section (upgrade, example rules, Tasker profiles
+  and voice task, adding a command, modes and notifications). No new package, secret, env var or unit setting.
+
 ## 0.4.0
 
 Local search: one full-text search over your emails, calendar events and document folders. Documents are only
