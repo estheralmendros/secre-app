@@ -8,8 +8,10 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request
 
 from app.api.deps import get_conn
-from app.api.schemas import MAX_ID
+from app.api.errors import not_found
+from app.api.schemas import MAX_ID, PathId
 from app.mail import store
+from app.mail.classifier import matching_list_values
 from app.timeutil import iso_utc
 
 status_router = APIRouter(prefix="/api/v1/email", tags=["email"])
@@ -45,4 +47,18 @@ def list_inbox(
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     emails, next_before_id = store.inbox_page(conn, level, account, limit, before_id)
-    return {"emails": emails, "next_before_id": next_before_id}
+    return {"emails": emails, "next_before_id": next_before_id, "counts": store.level_counts(conn, account)}
+
+
+@inbox_router.get("/{email_id}")
+def get_email(email_id: PathId, conn: sqlite3.Connection = Depends(get_conn)):
+    email = store.email_detail(conn, email_id)
+    if email is None:
+        raise not_found("Correo")
+    values = {"vip": [], "muted": []}
+    for name, value in conn.execute(
+        "SELECT name, value FROM lists WHERE name IN ('vip', 'muted') ORDER BY value"
+    ):
+        values[name].append(value)
+    vip, muted = matching_list_values(email["from_addr"], values["vip"], values["muted"])
+    return {"email": email, "match": {"vip": vip, "muted": muted}}

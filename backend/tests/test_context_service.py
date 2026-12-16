@@ -359,3 +359,17 @@ def test_lifespan_loads_rows_on_every_cycle_and_uses_current_pool(app, settings)
         assert svc.snapshot(NOW).mode.value is None  # reloaded
         run(svc.set_mode("casa", manual=False, until=None, origin="api", device_id=None, db_slot=slot))
         assert "mode_auto" in db_rows(app.state.pool)
+
+
+def test_publish_changes_touches_the_context_topic_only_when_something_changed(pool, bus, clock):
+    touches = []
+    s = ContextService(
+        lambda: pool, SimpleNamespace(current=CONFIG), bus, clock, touch=lambda *t: touches.append(t)
+    )
+    with pool.connection() as conn:
+        s.load(conn)
+    s.publish_changes([], "event", "x", threadsafe=False)
+    assert touches == []
+    changes = apply_event_sync(s, pool, wifi())
+    s.publish_changes(changes, "event", "x", threadsafe=False)
+    assert touches == [("context",)]

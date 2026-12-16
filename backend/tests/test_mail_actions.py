@@ -322,6 +322,16 @@ def test_archive_on_plain_imap_moves_to_archive_folder(settings, clock, tmp_path
 # ---- digest.add / digest.send / email.archived_summary ---------------------------------------------
 
 
+def test_inbox_actions_touch_the_inbox_topic(settings, clock, tmp_path, conn, monkeypatch):
+    server = FakeImapServer()
+    eid = add_row(conn, server)
+    app = build(settings, clock, tmp_path, server, "- digest.add: {}")
+    touches = []
+    monkeypatch.setattr(app.state.changes, "touch", lambda *t: touches.append(t))
+    handle(app, event(eid))
+    assert ("inbox",) in touches and ("runs",) in touches
+
+
 def test_digest_add_twice_keeps_first_time(settings, clock, tmp_path, conn):
     server = FakeImapServer()
     eid = add_row(conn, server)

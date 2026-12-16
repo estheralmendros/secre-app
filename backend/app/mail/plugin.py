@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from app import builtin_jobs, db
+from app.changes import touch_from
 from app.mail import digest, lookup, store
 from app.mail.accounts import folder_problem, is_forbidden_folder
 from app.mail.digest import DigestItem
@@ -96,7 +97,9 @@ async def _db(ctx: ActionContext, fn: Callable[[Any], T], *, write: bool = False
         with ctx.pool.connection() as conn:
             if write:
                 with db.transaction(conn):
-                    return fn(conn)
+                    result = fn(conn)
+                touch_from(ctx.services, "inbox")  # after the commit; any thread
+                return result
             return fn(conn)
 
     slot = ctx.db_slot() if ctx.db_slot is not None else contextlib.nullcontext()

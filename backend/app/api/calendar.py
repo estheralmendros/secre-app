@@ -109,6 +109,46 @@ def today(
     }
 
 
+@router.get("/next")
+def next_event(
+    request: Request,
+    config: CalendarConfig = Depends(_config),
+    conn: sqlite3.Connection = Depends(get_conn),
+    now: dt.datetime = Depends(get_now),
+) -> dict[str, Any]:
+    item, related = store.next_meeting(conn, config.calendar_ids, now)
+    event = None
+    if item is not None:
+        event = {
+            "event_id": item.google_id,
+            "calendar_id": item.calendar_id,
+            "title": item.title,
+            "start": iso_utc(item.start),
+            "end": iso_utc(item.end),
+            "start_local": _local(item.start),
+            "end_local": _local(item.end),
+            "location": item.location,
+            "attendees": list(item.attendees),
+            "organizer": item.organizer,
+            "html_link": item.html_link,
+            "starts_in_minutes": int((item.start - now).total_seconds() // 60),
+        }
+    return {
+        "event": event,
+        "related": [
+            {
+                "id": r.email_id,
+                "from_name": r.from_name,
+                "from_addr": r.from_addr,
+                "subject": r.subject,
+                "received_at": r.received_at,
+            }
+            for r in related
+        ],
+        "sync": _sync(request),
+    }
+
+
 @router.get("/free-slots")
 def free_slots(
     request: Request,

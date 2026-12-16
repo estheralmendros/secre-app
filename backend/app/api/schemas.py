@@ -72,7 +72,14 @@ class EventRequest(Strict):
         return v
 
 
+ListValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+LIST_CHANGE_MAX = 100
+
+
 class ListValues(Strict):
-    values: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]] = (
-        Field(max_length=LIST_MAX_VALUES)
-    )
+    values: list[ListValue] = Field(max_length=LIST_MAX_VALUES)
+
+
+class ListChange(Strict):
+    add: list[ListValue] = Field(default_factory=list, max_length=LIST_CHANGE_MAX)
+    remove: list[ListValue] = Field(default_factory=list, max_length=LIST_CHANGE_MAX)

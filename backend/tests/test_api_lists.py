@@ -125,3 +125,91 @@ def test_pattern_longer_than_the_regex_limit_is_rejected(paired_client, monkeypa
     assert r.status_code == 422
     assert r.json()["error"]["details"]["fields"] == {"values.0": "expresión regular no válida"}
     assert put(paired_client, "patterns", ["abcde"]).status_code == 200
+
+
+# --- S3: POST /lists/{name}/values (atomic add/remove) ---------------------------------------------------
+
+
+def change(client, name, **body):
+    return client.post(f"/api/v1/lists/{name}/values", json=body)
+
+
+def test_post_add_to_empty_list_creates_it(paired_client):
+    r = change(paired_client, "muted", add=["ana@ruiz.es"])
+    assert r.status_code == 200
+    assert r.json() == {"name": "muted", "values": ["ana@ruiz.es"], "added": ["ana@ruiz.es"], "removed": []}
+    assert paired_client.get("/api/v1/lists/muted").json()["values"] == ["ana@ruiz.es"]
+
+
+def test_post_add_and_remove_together_report_real_changes(paired_client):
+    put(paired_client, "muted", ["ruiz.es", "spam.com"])
+    r = change(paired_client, "muted", add=["ana@ruiz.es"], remove=["ruiz.es"])
+    assert r.json() == {
+        "name": "muted",
+        "values": ["ana@ruiz.es", "spam.com"],
+        "added": ["ana@ruiz.es"],
+        "removed": ["ruiz.es"],
+    }
+
+
+def test_post_is_idempotent(paired_client):
+    put(paired_client, "vip", ["a"])
+    r = change(paired_client, "vip", add=["a"], remove=["missing"])
+    assert r.status_code == 200
+    assert r.json() == {"name": "vip", "values": ["a"], "added": [], "removed": []}
+
+
+def test_post_strips_values_and_dedupes_added(paired_client):
+    r = change(paired_client, "vip", add=[" a ", "a"])
+    assert r.json()["added"] == ["a"] and r.json()["values"] == ["a"]
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({}, None),
+        ({"add": [], "remove": []}, None),
+        ({"add": ["a"], "remove": ["a"]}, "add"),
+        ({"add": [""]}, None),
+        ({"add": ["x" * 257]}, None),
+        ({"add": ["a"] * 101}, None),
+        ({"remove": ["a"] * 101}, None),
+        ({"add": ["a"], "x": 1}, None),
+    ],
+)
+def test_post_validation_is_422(paired_client, body, field):
+    put(paired_client, "vip", ["keep"])
+    r = paired_client.post("/api/v1/lists/vip/values", json=body)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "VALIDATION_ERROR"
+    if field:
+        assert field in r.json()["error"]["details"]["fields"]
+    assert paired_client.get("/api/v1/lists/vip").json()["values"] == ["keep"]
+
+
+def test_post_invalid_name_is_422(paired_client):
+    assert change(paired_client, "Vip", add=["a"]).status_code == 422
+
+
+def test_post_invalid_pattern_reports_add_index_and_put_keeps_values_key(paired_client):
+    put(paired_client, "patterns", ["old"])
+    r = change(paired_client, "patterns", add=["ok", "(unclosed"], remove=["old"])
+    assert r.status_code == 422
+    assert r.json()["error"]["details"]["fields"] == {"add.1": "expresión regular no válida"}
+    assert paired_client.get("/api/v1/lists/patterns").json()["values"] == ["old"]
+    assert list(put(paired_client, "patterns", ["(x"]).json()["error"]["details"]["fields"]) == ["values.0"]
+
+
+def test_post_remove_is_not_pattern_checked(paired_client):
+    put(paired_client, "patterns", ["old"])
+    assert change(paired_client, "patterns", remove=["(unclosed"]).status_code == 200
+
+
+def test_post_cap_overflow_is_422_and_writes_nothing(paired_client):
+    values = [f"v{i}" for i in range(5000)]
+    put(paired_client, "big", values)
+    r = change(paired_client, "big", add=["new"], remove=["v0"])
+    assert r.status_code == 200  # 5000 - 1 + 1
+    r = change(paired_client, "big", add=["n1", "n2"])
+    assert r.status_code == 422 and "add" in r.json()["error"]["details"]["fields"]
+    got = paired_client.get("/api/v1/lists/big").json()["values"]
+    assert len(got) == 5000 and "n1" not in got and "new" in got and "v0" not in got

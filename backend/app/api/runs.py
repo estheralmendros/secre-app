@@ -9,14 +9,27 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import get_conn
+from app.api.errors import ApiError
 from app.api.schemas import MAX_ID
 
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
+
+RUN_STATUSES = frozenset({"running", "ok", "error", "no_match", "skipped", "dry_run"})
+
+
+def _parse_statuses(raw: str) -> list[str]:
+    values = raw.split(",")
+    if not all(v in RUN_STATUSES for v in values):
+        known = ", ".join(sorted(RUN_STATUSES))
+        message = f"«status» admite una lista separada por comas de: {known}."
+        raise ApiError(422, "VALIDATION_ERROR", message, {"fields": {"status": message}})
+    return list(dict.fromkeys(values))
 
 
 @router.get("")
 def list_runs(
     rule: str | None = None,
+    status: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     before: Annotated[int | None, Query(le=MAX_ID)] = None,
     conn: sqlite3.Connection = Depends(get_conn),
@@ -25,6 +38,10 @@ def list_runs(
     if rule is not None:
         where.append("r.rule = ?")
         args.append(rule)
+    if status is not None:
+        statuses = _parse_statuses(status)
+        where.append(f"r.status IN ({','.join('?' * len(statuses))})")
+        args.extend(statuses)
     if before is not None:
         where.append("r.id < ?")
         args.append(before)

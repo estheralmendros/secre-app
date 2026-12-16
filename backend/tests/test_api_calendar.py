@@ -197,7 +197,7 @@ def test_status_enabled_has_no_secrets(cal):
 
 
 def test_disabled(paired_client):
-    for path in ("/api/v1/calendar/today", "/api/v1/calendar/free-slots"):
+    for path in ("/api/v1/calendar/today", "/api/v1/calendar/free-slots", "/api/v1/calendar/next"):
         r = paired_client.get(path)
         assert r.status_code == 409
         assert r.json() == {
@@ -235,3 +235,84 @@ def test_disabled_answers_before_taking_a_pooled_connection(paired_client, app, 
 def test_status_without_service(paired_client, app):
     app.state.services.pop("calendar", None)
     assert paired_client.get("/api/v1/calendar/status").json()["enabled"] is False
+
+
+# ---- GET /next -------------------------------------------------------------------------------------
+
+
+def seed_mail(conn, email_id, addr, subject, received):
+    with db.transaction(conn):
+        conn.execute(
+            "INSERT INTO emails (id, account, uidvalidity, uid, from_addr, from_name, subject, level,"
+            " reason, received_at, ingested_at) VALUES (?, 'casa', 1, ?, ?, 'Ana Ruiz', ?, 'normal',"
+            " 'default', ?, ?)",
+            (email_id, email_id, addr, subject, received, received),
+        )
+
+
+def test_next_returns_the_next_event_today_with_related_mail(cal):
+    c, conn = cal
+    seed(conn, "later", "2026-12-14T15:00:00Z", "2026-12-14T16:00:00Z", title="Tarde")
+    seed(
+        conn,
+        "a1",
+        "2026-12-14T08:25:00Z",
+        "2026-12-14T09:25:00Z",
+        title="Revision trimestral",
+        location="Sala 2",
+        attendees='["ana@ruiz.es", "luis@x.es"]',
+        organizer="marta@x.es",
+        html_link="https://x/e",
+    )
+    seed_mail(conn, 812, "ana@ruiz.es", "Cifras para la revision", "2026-12-13T17:02:00Z")
+    r = c.get("/api/v1/calendar/next")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["event"] == {
+        "event_id": "a1",
+        "calendar_id": "primary",
+        "title": "Revision trimestral",
+        "start": "2026-12-14T08:25:00Z",
+        "end": "2026-12-14T09:25:00Z",
+        "start_local": "09:25",
+        "end_local": "10:25",
+        "location": "Sala 2",
+        "attendees": ["ana@ruiz.es", "luis@x.es"],
+        "organizer": "marta@x.es",
+        "html_link": "https://x/e",
+        "starts_in_minutes": 25,
+    }
+    assert body["related"] == [
+        {
+            "id": 812,
+            "from_name": "Ana Ruiz",
+            "from_addr": "ana@ruiz.es",
+            "subject": "Cifras para la revision",
+            "received_at": "2026-12-13T17:02:00Z",
+        }
+    ]
+    assert body["sync"].keys() == {"last_success_at", "last_error"}
+
+
+def test_next_floors_the_minutes_until_start(cal):
+    c, conn = cal
+    seed(conn, "a1", "2026-12-14T08:00:59Z", "2026-12-14T09:00:00Z")
+    assert c.get("/api/v1/calendar/next").json()["event"]["starts_in_minutes"] == 0
+
+
+def test_next_skips_in_progress_transparent_all_day_and_tomorrow(cal):
+    c, conn = cal
+    seed(conn, "running", "2026-12-14T07:30:00Z", "2026-12-14T09:00:00Z")
+    seed(conn, "free", "2026-12-14T09:00:00Z", "2026-12-14T10:00:00Z", transparent=1)
+    seed(
+        conn, "day", "2026-12-13T23:00:00Z", "2026-12-14T23:00:00Z", all_day=1,
+        start_date="2026-12-14", end_date="2026-12-15",
+    )  # fmt: skip
+    seed(conn, "tomorrow", "2026-12-14T23:00:00Z", "2026-12-15T00:00:00Z")  # Madrid midnight of the 15th
+    assert c.get("/api/v1/calendar/next").json() == {
+        "event": None,
+        "related": [],
+        "sync": {"last_success_at": None, "last_error": None},
+    }
+    seed(conn, "ok", "2026-12-14T12:00:00Z", "2026-12-14T13:00:00Z")
+    assert c.get("/api/v1/calendar/next").json()["event"]["event_id"] == "ok"

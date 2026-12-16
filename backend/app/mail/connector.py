@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from app import db
 from app.bus import BusFull, Event, EventBus
+from app.changes import Touch, no_touch
 from app.mail import store
 from app.mail.accounts import EmailAccount
 from app.mail.classifier import classify
@@ -77,7 +78,9 @@ class AccountWatcher:
         timings: EmailTimings,
         connect: ImapConnect,
         sleep: Callable[[float], Any] = asyncio.sleep,
+        touch: Touch = no_touch,
     ):
+        self._touch = touch
         self.account = account
         self.status = status
         self._pool = pool
@@ -300,6 +303,8 @@ class AccountWatcher:
             prior = store.find_by_message_id(conn, name, msg.message_id)
             email_id = store.insert_email(conn, name, uidvalidity, uid, msg, cls, self._clock(), prior)
             store.set_sync_state(conn, name, FOLDER, uidvalidity, uid, self._clock())
+        if email_id is not None:
+            self._touch("inbox")
         return email_id, prior
 
     async def _ingest(self, session: ImapSession, uidvalidity: int, uid: int) -> None:

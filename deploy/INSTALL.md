@@ -84,7 +84,7 @@ read it). Always use an app password, never the main one. With `accounts: []` em
    | List | Values | Matching |
    |---|---|---|
    | `vip` | sender addresses, e.g. `ana@example.com` | case-insensitive exact match on the sender address |
-   | `muted` | domains, e.g. `promo.example.com` (a leading `@` or `.` is ignored) | sender domain equals the domain or is a subdomain of it |
+   | `muted` | domains, e.g. `promo.example.com` (a leading `@` or `.` is ignored), or exact addresses, e.g. `ana@ruiz.es` | sender domain equals the domain or is a subdomain of it; an address matches only that sender |
    | `patterns` | regexes (case-insensitive search, used as written) | on `"<from_name> <<from_addr>>"` and on the subject |
 6. **Default rules on an existing Pi** (the rules dir is not empty, so nothing is seeded):
    `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/correo-*.yml /var/lib/assistant/rules/`
@@ -228,6 +228,16 @@ env var or unit setting.
    still gets it, marked `suppressed`); use `priority: high` or `bypass_mode: true` in a `notify` that
    must always ring; system alerts always ring. Expiries are silent (no `context.changed`), and two rules
    on `context.changed` that set each other's mode can loop.
+
+## API notes: WebSocket `changed` (public contract)
+
+Besides `notification` messages, authenticated sockets on `/ws` receive
+`{"type": "changed", "ts": "2026-12-16T07:12:06Z", "topics": ["inbox", "runs"]}` when server state changes.
+`topics` is a sorted subset of `inbox`, `calendar`, `rules`, `runs`, `context`, `lists`; the server coalesces
+changes into at most one message per second. Clients must treat it as a hint to re-fetch what they show,
+never as data, and must ignore unknown `type`s and topics. Close codes and the auth handshake are unchanged.
+Related read endpoints: `GET /api/v1/calendar/next`, `GET /api/v1/runs?status=ok,error,dry_run`, `last_run`
+in `GET /api/v1/rules`, and `networks`, `places`, `override_max_hours` in `GET /api/v1/context`.
 
 ## Deploying
 

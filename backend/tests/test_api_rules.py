@@ -276,6 +276,84 @@ def test_runs_item_shape_filter_and_limit_bounds(paired_client, conn):
     assert paired_client.get("/api/v1/runs?rule=none").json() == {"runs": [], "next_before": None}
 
 
+def seed_statuses(conn, statuses, rule="r"):
+    ev = Event(type="x.y", ts=DEFAULT_NOW, device_id=None, data={})
+    eid = insert_rule_event(conn, ev, DEFAULT_NOW)
+    for st in statuses:
+        insert_rule_run(conn, rule=rule, event_id=eid, status=st, ts=DEFAULT_NOW, dry_run=st == "dry_run")
+
+
+def test_runs_status_filter_combines_with_rule_and_before(paired_client, conn):
+    seed_statuses(conn, ["ok", "no_match", "error", "dry_run", "skipped", "ok"])
+    seed_statuses(conn, ["ok", "no_match"], rule="z")
+    get = paired_client.get
+    assert [r["id"] for r in get("/api/v1/runs?status=ok,error,dry_run").json()["runs"]] == [7, 6, 4, 3, 1]
+    assert [r["id"] for r in get("/api/v1/runs?status=no_match").json()["runs"]] == [8, 2]
+    assert [r["id"] for r in get("/api/v1/runs?status=ok&rule=z").json()["runs"]] == [7]
+    assert [r["id"] for r in get("/api/v1/runs?status=ok,error&before=6").json()["runs"]] == [3, 1]
+    page = get("/api/v1/runs?status=ok,error,dry_run&limit=2").json()
+    assert [r["id"] for r in page["runs"]] == [7, 6] and page["next_before"] == 6
+    page = get("/api/v1/runs?status=ok,error,dry_run&limit=2&before=6").json()
+    assert [r["id"] for r in page["runs"]] == [4, 3] and page["next_before"] == 3
+    assert len(get("/api/v1/runs").json()["runs"]) == 8
+
+
+def test_runs_status_filter_rejects_unknown_values(paired_client):
+    for bad in ("bogus", "ok,bogus", "", "ok,,error"):
+        r = paired_client.get("/api/v1/runs", params={"status": bad})
+        assert r.status_code == 422, bad
+        body = r.json()["error"]
+        assert body["code"] == "VALIDATION_ERROR" and "status" in body["details"]["fields"]
+
+
+# --- last_run -----------------------------------------------------------------------------------------
+
+
+def test_last_run_is_the_newest_run_that_did_something(paired_client, conn):
+    seed_statuses(conn, ["ok", "error", "no_match", "skipped"], rule="ejemplo-buenos-dias")
+    item = by_id(paired_client)["ejemplo-buenos-dias"]
+    assert item["last_run"] == {"id": 2, "ts": "2026-12-09T07:00:00Z", "status": "error", "dry_run": False}
+    seed_statuses(conn, ["ok", "no_match"], rule="ejemplo-buenos-dias")
+    assert by_id(paired_client)["ejemplo-buenos-dias"]["last_run"]["id"] == 5
+
+
+def test_last_run_flags_dry_runs_and_is_null_when_never_run(paired_client, conn):
+    seed_statuses(conn, ["dry_run", "no_match"], rule="ejemplo-buenos-dias")
+    rules = by_id(paired_client)
+    assert rules["ejemplo-buenos-dias"]["last_run"]["status"] == "dry_run"
+    assert rules["ejemplo-buenos-dias"]["last_run"]["dry_run"] is True
+    others = [r for rid, r in rules.items() if rid != "ejemplo-buenos-dias"]
+    assert others and all(r["last_run"] is None for r in others)
+    seed_statuses(conn, ["no_match", "skipped"], rule=others[0]["id"])
+    assert by_id(paired_client)[others[0]["id"]]["last_run"] is None
+
+
+def test_toggle_and_put_responses_include_last_run(paired_client, conn):
+    seed_statuses(conn, ["ok"], rule="ejemplo-buenos-dias")
+    r = paired_client.post("/api/v1/rules/ejemplo-buenos-dias/toggle")
+    assert r.json()["rule"]["last_run"]["id"] == 1
+    created = put(paired_client, "manana", sched_rule())
+    assert created.json()["rule"]["last_run"] is None
+    seed_statuses(conn, ["running"], rule="manana")
+    again = put(paired_client, "manana", sched_rule())
+    assert again.json()["rule"]["last_run"]["status"] == "running"
+
+
+def test_listing_rules_reads_last_runs_with_one_query(app, paired_client, conn):
+    for i in range(5):
+        put(paired_client, f"extra{i}", sched_rule(f"extra{i}"))
+        seed_statuses(conn, ["ok"], rule=f"extra{i}")
+    statements: list[str] = []
+    for c in app.state.pool._all:
+        c.set_trace_callback(statements.append)
+    try:
+        assert paired_client.get("/api/v1/rules").status_code == 200
+    finally:
+        for c in app.state.pool._all:
+            c.set_trace_callback(None)
+    assert len([q for q in statements if "rule_runs" in q]) == 1
+
+
 # --- end to end ---------------------------------------------------------------------------------------
 
 

@@ -88,7 +88,11 @@ def test_inbox_level_filter_account_and_shape(paired_client, conn):
     body = paired_client.get("/api/v1/inbox", params={"level": "noise"}).json()
     assert [e["id"] for e in body["emails"]] == [3, 2] and body["next_before_id"] is None
     assert [e["id"] for e in paired_client.get("/api/v1/inbox?account=work").json()["emails"]] == [3]
-    assert paired_client.get("/api/v1/inbox?account=nope").json() == {"emails": [], "next_before_id": None}
+    assert paired_client.get("/api/v1/inbox?account=nope").json() == {
+        "emails": [],
+        "next_before_id": None,
+        "counts": {"vip": 0, "normal": 0, "noise": 0},
+    }
     item = paired_client.get("/api/v1/inbox?level=vip").json()["emails"][0]
     assert item == {
         "id": 1,
@@ -127,3 +131,86 @@ def test_inbox_keyset_pagination(paired_client, conn):
             break
     assert sizes == [50, 50, 20]
     assert seen == list(range(120, 0, -1))
+
+
+# --- S1: counts ---------------------------------------------------------------------------------------
+
+
+def test_inbox_counts_empty_db_all_zero(paired_client):
+    assert paired_client.get("/api/v1/inbox").json()["counts"] == {"vip": 0, "normal": 0, "noise": 0}
+
+
+def test_inbox_counts_exact_and_independent_of_filters(paired_client, conn):
+    add(conn, 1, level="vip")
+    add(conn, 2, level="noise")
+    add(conn, 3, level="noise", account="work")
+    add(conn, 4, level="normal")
+    add(conn, 5, level="normal")
+    expected = {"vip": 1, "normal": 2, "noise": 2}
+    assert paired_client.get("/api/v1/inbox").json()["counts"] == expected
+    assert paired_client.get("/api/v1/inbox?level=vip&limit=1&before_id=3").json()["counts"] == expected
+    assert paired_client.get("/api/v1/inbox?account=work").json()["counts"] == {
+        "vip": 0,
+        "normal": 0,
+        "noise": 1,
+    }
+
+
+# --- S2: single email ---------------------------------------------------------------------------------
+
+
+def put_list(client, name, values):
+    assert client.put(f"/api/v1/lists/{name}", json={"values": values}).status_code == 200
+
+
+def test_inbox_detail_shape_and_404(paired_client, conn):
+    add(conn, 1, level="vip", labels='["trabajo"]')
+    r = paired_client.get("/api/v1/inbox/1")
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"email", "match"}
+    assert body["email"] == {
+        "id": 1,
+        "account": "personal",
+        "from_addr": "a@x.example",
+        "from_name": "A",
+        "subject": "s1",
+        "level": "vip",
+        "reason": "default",
+        "received_at": "2026-12-09T06:00:00Z",
+        "ingested_at": "2026-12-09T06:01:00Z",
+        "labels": ["trabajo"],
+        "folder": None,
+        "archived_at": None,
+        "digest_at": None,
+        "digested_at": None,
+        "duplicate_of": None,
+    }
+    assert body["match"] == {"vip": [], "muted": []}
+    r = paired_client.get("/api/v1/inbox/999")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+    assert paired_client.get("/api/v1/inbox/99999999999999999999").status_code == 422
+
+
+def test_inbox_detail_requires_a_token(client):
+    assert client.get("/api/v1/inbox/1").status_code == 401
+
+
+def test_inbox_detail_match_returns_raw_stored_values(paired_client, conn):
+    add(conn, 1)  # a@x.example
+    put_list(paired_client, "vip", ["A@X.example", "other@x.example"])
+    put_list(paired_client, "muted", ["X.example", "a@x.example", "y.example", "b@x.example"])
+    match = paired_client.get("/api/v1/inbox/1").json()["match"]
+    assert match["vip"] == ["A@X.example"]
+    assert sorted(match["muted"]) == ["X.example", "a@x.example"]
+
+
+def test_inbox_detail_muted_subdomain_keeps_stored_case(paired_client, conn):
+    conn.execute(
+        "INSERT INTO emails(account, uidvalidity, uid, from_addr, from_name, subject, level, reason, "
+        "received_at, ingested_at) VALUES ('personal', 1, 1, 'x@news.example.com', '', 's', 'noise', "
+        "'muted', "
+        "'2026-12-09T06:00:00Z', '2026-12-09T06:01:00Z')"
+    )
+    put_list(paired_client, "muted", ["Example.com"])
+    assert paired_client.get("/api/v1/inbox/1").json()["match"]["muted"] == ["Example.com"]

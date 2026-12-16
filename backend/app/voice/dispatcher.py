@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from app import db
 from app.api.deps import db_slot
 from app.bus import Event
+from app.changes import touch_from
 from app.context.plugin import context_vars
 from app.rules import templates
 from app.rules.registry import ActionContext, Registry
@@ -152,7 +153,9 @@ class VoiceDispatcher:
                 return fn(conn, *args)
 
         async with db_slot(self._app):
-            return await asyncio.to_thread(run)
+            result = await asyncio.to_thread(run)
+        touch_from(self._app.state.services, "runs")
+        return result
 
     async def dispatch(
         self, text: str, *, device_id: int | None, via: Via, event: Event | None = None

@@ -43,6 +43,7 @@ backend/app/
   bus.py         Event, EventBus (single consumer)
   auth.py        tokens, pairing, lockout, rate limiter; never imports app.api
   notifier.py    NtfyClient + WsHub (notify action, system alerts)
+  changes.py     ChangeFeed: coalesced WS `changed` hints (topics inbox|calendar|rules|runs|context|lists); services get `touch` injected, actions use `touch_from(ctx.services, ...)`
   scheduler.py   AssistantScheduler: rule:<id> jobs, register_job, startup catch-up
   backup.py      snapshot, run_backup (age-encrypted), rotate; builtin_jobs.py
   cli.py         python -m app.cli

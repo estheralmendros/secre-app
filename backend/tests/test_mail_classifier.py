@@ -49,7 +49,8 @@ def test_from_values_normalizes():
         [" Boss@Example.com ", ""], ["@Example.com", ".News.org", "", "  "], ["Factura\\s+\\d+"]
     )
     assert tl.vip == frozenset({"boss@example.com"})
-    assert tl.muted == ("example.com", "news.org")
+    assert tl.muted_domains == ("example.com", "news.org")
+    assert tl.muted_addresses == frozenset()
     assert tl.patterns == ("Factura\\s+\\d+",)
 
 
@@ -71,6 +72,51 @@ def test_vip_wins_over_everything_and_is_case_insensitive():
 @pytest.mark.parametrize("entry", ["example.com", "@example.com", ".example.com"])
 def test_muted_domains(addr, expected, entry):
     assert result(msg(addr), lists(muted=[entry])) == expected
+
+
+def test_muted_address_mutes_only_that_sender():
+    tl = lists(muted=["ana@ruiz.es"])
+    assert result(msg("ana@ruiz.es"), tl) == ("noise", "muted")
+    assert result(msg("ANA@Ruiz.ES"), tl) == ("noise", "muted")
+    assert result(msg("luis@ruiz.es"), tl) == ("normal", "default")
+    assert result(msg("ana@mail.ruiz.es"), tl) == ("normal", "default")
+
+
+def test_muted_address_value_is_normalized_and_split_from_domains():
+    tl = lists(muted=[" ANA@Ruiz.ES ", "@news.org", "ana@", "@"])
+    assert tl.muted_addresses == frozenset({"ana@ruiz.es"})
+    assert tl.muted_domains == ("news.org",)
+
+
+@pytest.mark.parametrize("entry", ["ruiz.es", "@ruiz.es"])
+def test_muted_domain_mutes_everyone_and_subdomains(entry):
+    tl = lists(muted=[entry])
+    for addr in ("ana@ruiz.es", "luis@ruiz.es", "x@mail.ruiz.es"):
+        assert result(msg(addr), tl) == ("noise", "muted")
+
+
+def test_vip_address_wins_over_muted_address():
+    tl = lists(vip=["ana@ruiz.es"], muted=["ana@ruiz.es"])
+    assert result(msg("ana@ruiz.es"), tl) == ("vip", "vip")
+
+
+def test_malformed_muted_address_is_ignored():
+    assert result(msg("ana@ruiz.es"), lists(muted=["ana@"])) == ("normal", "default")
+
+
+def test_matching_list_values_returns_raw_stored_values():
+    vip, muted = classifier.matching_list_values(
+        "Ana@Ruiz.es",
+        ["ANA@ruiz.es", "luis@ruiz.es"],
+        ["ana@ruiz.es", "Ruiz.es", "@RUIZ.es", "other.org", "luis@ruiz.es"],
+    )
+    assert vip == ["ANA@ruiz.es"]
+    assert muted == ["ana@ruiz.es", "Ruiz.es", "@RUIZ.es"]
+
+
+def test_matching_list_values_subdomain_and_no_match():
+    vip, muted = classifier.matching_list_values("x@news.example.com", [], ["Example.com", "ana@"])
+    assert (vip, muted) == ([], ["Example.com"])
 
 
 def test_pattern_on_subject_and_display_name():

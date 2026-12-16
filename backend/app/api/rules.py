@@ -4,13 +4,17 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
+from collections.abc import Iterable
 from typing import Annotated, Any
 
 from anyio import to_thread
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 from ruamel.yaml import YAML
 
+from app.api.deps import get_conn
 from app.api.errors import ApiError, not_found
 from app.rules.loader import LoadError, RuleNotFound
 from app.rules.model import RULE_ID_RE, Rule, RuleError
@@ -26,7 +30,32 @@ INVALID_MESSAGE = "La regla no es válida."
 INVALID_FILE_MESSAGE = "Corrige el fichero de la regla antes de activarla o desactivarla."
 
 
-def rule_item(request: Request, rule: Rule, source: str) -> dict[str, Any]:
+# Runs whose actions ran or would run; no_match and skipped do not count as "the rule did something".
+_LAST_RUN_SQL = (
+    "SELECT j.value AS rule, r.id, r.ts, r.status, r.dry_run FROM json_each(?) j "
+    "JOIN rule_runs r ON r.id = (SELECT id FROM rule_runs WHERE rule = j.value "
+    "AND status IN ('ok', 'error', 'dry_run', 'running') ORDER BY id DESC LIMIT 1)"
+)
+
+
+def last_runs(conn: sqlite3.Connection, rule_ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Newest run per rule id that did (or would do) something, in one statement."""
+    rows = conn.execute(_LAST_RUN_SQL, (json.dumps(list(rule_ids)),)).fetchall()
+    return {
+        r["rule"]: {"id": r["id"], "ts": r["ts"], "status": r["status"], "dry_run": bool(r["dry_run"])}
+        for r in rows
+    }
+
+
+def _last_run_of(pool, rule_id: str) -> dict[str, Any] | None:
+    """Worker-thread read for the async routes."""
+    with pool.connection() as conn:
+        return last_runs(conn, [rule_id]).get(rule_id)
+
+
+def rule_item(
+    request: Request, rule: Rule, source: str, last_run: dict[str, Any] | None = None
+) -> dict[str, Any]:
     next_run = request.app.state.scheduler.next_run(rule.id) if rule.enabled else None
     return {
         "id": rule.id,
@@ -39,6 +68,7 @@ def rule_item(request: Request, rule: Rule, source: str) -> dict[str, Any]:
         "file": rule.source_file,
         "next_run": None if next_run is None else iso_utc(next_run),
         "source": source,
+        "last_run": last_run,
     }
 
 
@@ -47,11 +77,12 @@ def invalid_item(err: LoadError) -> dict[str, Any]:
 
 
 @router.get("")
-def list_rules(request: Request):
+def list_rules(request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     current = request.app.state.rules.current
     rules = sorted(current.rules, key=lambda r: (-r.priority, r.id))
+    runs = last_runs(conn, (r.id for r in rules))
     return {
-        "rules": [rule_item(request, r, current.sources.get(r.id, "")) for r in rules],
+        "rules": [rule_item(request, r, current.sources.get(r.id, ""), runs.get(r.id)) for r in rules],
         "invalid": [invalid_item(e) for e in sorted(current.errors, key=lambda e: e.file)],
     }
 
@@ -104,7 +135,10 @@ async def put_rule(rule_id: RuleId, request: Request):
         raise ApiError(
             422, "RULE_INVALID", INVALID_MESSAGE, {"error": exc.message, "line": exc.line}
         ) from None
-    return JSONResponse({"rule": rule_item(request, rule, text)}, status_code=201 if created else 200)
+    last_run = await to_thread.run_sync(_last_run_of, request.app.state.pool, rule.id)
+    return JSONResponse(
+        {"rule": rule_item(request, rule, text, last_run)}, status_code=201 if created else 200
+    )
 
 
 @router.post("/{rule_id}/toggle")
@@ -125,4 +159,5 @@ async def toggle_rule(rule_id: RuleId, request: Request):
         raise not_found("Regla") from None
     except RuleError:
         raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE) from None
-    return {"rule": rule_item(request, updated, store.current.sources.get(rule_id, ""))}
+    last_run = await to_thread.run_sync(_last_run_of, request.app.state.pool, rule_id)
+    return {"rule": rule_item(request, updated, store.current.sources.get(rule_id, ""), last_run)}

@@ -321,3 +321,33 @@ def test_pending_vip_caps_items_and_falls_back_to_address(conn):
     assert got.count == 7
     assert len(got.items) == 5
     assert got.items[0] == ("v6@x.com", "s6")
+
+
+# ---- next_meeting ----------------------------------------------------------------------------------
+
+
+def test_next_meeting_is_the_first_timed_event_after_now_before_madrid_midnight(conn):
+    replace(
+        conn,
+        "primary",
+        [
+            ev("later", h(14)),
+            ev("soon", h(10)),
+            ev("running", h(8), hours=3),  # in progress at 9:00: not "next"
+            ev("free", h(9, 30), transparent=True),
+            ev("day", h(10), all_day=True, start_date=D, end_date=D + dt.timedelta(days=1)),
+            ev("tomorrow", h(24)),  # exactly the next Madrid midnight: excluded
+        ],
+    )
+    item, related = store.next_meeting(conn, ["primary"], h(9))
+    assert item.google_id == "soon" and related == []
+    assert store.next_meeting(conn, ["primary"], h(11))[0].google_id == "later"
+    assert store.next_meeting(conn, ["primary"], h(15)) == (None, [])
+
+
+def test_next_meeting_returns_the_related_emails(conn):
+    replace(conn, "primary", [ev("soon", h(10), attendees=("ana@x.com",))])
+    mail(conn, addr="ana@x.com", subject="cifras", received="2026-12-12T10:00:00Z")
+    item, related = store.next_meeting(conn, ["primary"], h(9))
+    assert [r.subject for r in related] == ["cifras"]
+    assert related == store.related_for(conn, item.attendees, item.organizer, item.title, h(9))

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from app import db
 from app.api.deps import db_slot
 from app.bus import Event
+from app.changes import touch_from
 from app.notifier import NotifyError, record_notifications
 from app.rules import engine, templates
 from app.rules.actions import ActionError
@@ -145,6 +146,14 @@ class RuleRunner:
                 log.exception("recording rule=%s failed for event %s", outcome.rule.id, event.type)
 
     async def _record(self, outcome: RuleOutcome, event, event_id, now_utc, now, late, extras) -> None:
+        try:
+            await self._record_outcome(outcome, event, event_id, now_utc, now, late, extras)
+        finally:
+            touch_from(self._app.state.services, "runs")
+
+    async def _record_outcome(
+        self, outcome: RuleOutcome, event, event_id, now_utc, now, late, extras
+    ) -> None:
         rule = outcome.rule
         base = {"rule": rule.id, "event_id": event_id, "ts": now_utc, "late": late}
         if outcome.status == "skipped":

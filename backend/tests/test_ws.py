@@ -1,5 +1,7 @@
 """/ws through TestClient (the real uvicorn implementation is covered by test_ws_real_server.py)."""
 
+import queue
+import threading
 import time
 from pathlib import Path
 
@@ -211,3 +213,73 @@ def test_service_limits_the_websocket_message_size():
     assert "--ws-max-size 65536" in unit
     real_server = Path(__file__).with_name("test_ws_real_server.py").read_text()
     assert '"--ws-max-size"' in real_server and '"65536"' in real_server
+
+
+# --- `changed` messages (specs/mobile-app/prd.md S9) -----------------------------------------------------
+
+
+def receive_within(ws, timeout):
+    """``ws.receive_json()`` that fails instead of hanging when nothing arrives."""
+    box: queue.Queue = queue.Queue()
+    threading.Thread(target=lambda: box.put(ws.receive_json()), daemon=True).start()
+    try:
+        return box.get(timeout=timeout)
+    except queue.Empty:
+        raise AssertionError("no WebSocket message received") from None
+
+
+def until_changed(ws, topic, limit=10):
+    """Read messages until a ``changed`` one lists ``topic``; return the topics seen on the way."""
+    seen: set[str] = set()
+    for _ in range(limit):
+        message = receive_within(ws, 5.0)
+        if message["type"] != "changed":
+            continue
+        assert message["ts"].endswith("Z") and message["topics"] == sorted(message["topics"])
+        seen.update(message["topics"])
+        if topic in message["topics"]:
+            return seen
+    raise AssertionError(f"no changed message with {topic!r}; saw {seen}")
+
+
+@pytest.fixture
+def feed_ws(paired_client):
+    paired_client.app.state.changes.window_s = 0.05
+    with paired_client.websocket_connect("/ws") as ws:
+        auth_ws(ws, paired_client.token)
+        yield paired_client, ws
+
+
+def test_changed_after_a_list_put(feed_ws):
+    c, ws = feed_ws
+    assert c.put("/api/v1/lists/vip", json={"values": ["ana@ruiz.es"]}).status_code == 200
+    assert "lists" in until_changed(ws, "lists")
+
+
+def test_changed_after_a_list_value_post(feed_ws):
+    c, ws = feed_ws
+    r = c.post("/api/v1/lists/vip/values", json={"add": ["luis@x.es"]})
+    assert r.status_code == 200, r.text
+    assert "lists" in until_changed(ws, "lists")
+
+
+def test_changed_after_a_rule_toggle(feed_ws):
+    c, ws = feed_ws
+    assert c.post("/api/v1/rules/ejemplo-buenos-dias/toggle").status_code == 200
+    assert "rules" in until_changed(ws, "rules")
+
+
+def test_changed_after_an_event_runs_a_rule(feed_ws):
+    c, ws = feed_ws
+    rule = "id: demo\nwhen: demo.ping\nthen:\n  - notify: {title: hola}\n"
+    headers = {"Content-Type": "application/yaml"}
+    assert c.put("/api/v1/rules/demo", content=rule.encode(), headers=headers).status_code == 201
+    until_changed(ws, "rules")
+    assert c.post("/api/v1/events", json={"type": "demo.ping"}).status_code == 202
+    assert "runs" in until_changed(ws, "runs")
+
+
+def test_changed_after_a_context_mode_put(feed_ws):
+    c, ws = feed_ws
+    assert c.put("/api/v1/context/mode", json={"mode": "casa"}).status_code == 200
+    assert "context" in until_changed(ws, "context")

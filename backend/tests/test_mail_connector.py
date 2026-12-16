@@ -94,6 +94,7 @@ class Env:
         self.connect = fake_connect(self.server, command_timeout_s=0.2)
         self.status = AccountStatus(self.account.name, self.account.provider, self.account.user, "disabled")
         self.sleep = real_sleep
+        self.touches: list[tuple] = []
 
     def watcher(self, **kw) -> AccountWatcher:
         return AccountWatcher(
@@ -107,6 +108,7 @@ class Env:
             timings=self.timings,
             connect=self.connect,
             sleep=kw.pop("sleep", self.sleep),
+            touch=lambda *topics: self.touches.append(topics),
         )
 
     def rows(self, sql="SELECT * FROM emails ORDER BY uid"):
@@ -187,6 +189,7 @@ def test_first_start_baselines_then_ingests_a_new_message(env):
     assert set(ev.data["headers"]) == {"to", "list_id", "list_unsubscribe", "precedence"}
     assert ev.data["received_at"] == "2026-12-09T06:00:00Z"
     assert env.bus.row_seen == [True]  # committed before the event
+    assert env.touches == [("inbox",)]  # only the new row, not the baseline
 
 
 def test_a_broken_pattern_is_logged_with_the_prd_wording(env, caplog):

@@ -256,3 +256,10 @@ def test_event_and_run_rows_are_written_in_one_transaction(vapp, conn, monkeypat
     with pytest.raises(RuntimeError):
         dispatch(vapp, "di hola")
     assert conn.execute("SELECT COUNT(*) FROM rule_events").fetchone()[0] == 0
+
+
+def test_voice_run_writes_touch_the_runs_topic(vapp, conn, monkeypatch):
+    touches = []
+    monkeypatch.setattr(vapp.state.changes, "touch", lambda *t: touches.append(t))
+    dispatch(vapp, "texto que no es ningun comando")
+    assert touches and all(t == ("runs",) for t in touches)

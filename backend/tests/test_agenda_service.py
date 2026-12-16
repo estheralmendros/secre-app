@@ -130,6 +130,14 @@ def test_sync_writes_rows_and_status(make_env, clock):
     ]
 
 
+def test_sync_touches_the_calendar_topic_when_rows_changed(make_env):
+    e = make_env()
+    touches = []
+    e.svc._touch = lambda *topics: touches.append(topics)
+    assert run(e.svc.sync()) is True
+    assert touches == [("calendar",)]
+
+
 def test_declined_items_are_not_stored(make_env):
     e = make_env()
     e.behavior["primary"] = [google_item(id="a"), google_item(id="b", status="cancelled")]

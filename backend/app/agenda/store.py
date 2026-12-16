@@ -19,7 +19,7 @@ from app.agenda.related import (
     title_words,
 )
 from app.agenda.summary import VIP_MAX, VipPending
-from app.timeutil import iso_utc, parse_iso
+from app.timeutil import MADRID, iso_utc, parse_iso
 
 _UPSERT = """
 INSERT INTO events (calendar_id, google_id, title, location, start_utc, end_utc, all_day, start_date,
@@ -186,6 +186,21 @@ def upcoming_timed(
         {"now": iso_utc(now), "horizon": iso_utc(horizon), "ids": json.dumps(list(calendar_ids))},
     ).fetchall()
     return _first_calendar_ordered([_item(r) for r in rows], calendar_ids)
+
+
+def next_meeting(
+    conn: sqlite3.Connection, calendar_ids: Sequence[str], now: dt.datetime
+) -> tuple[DayItem | None, list[EmailCandidate]]:
+    """The first timed, non-transparent event starting strictly after ``now`` and before the next Madrid
+    midnight (one in progress is not "next"), with its related emails. Shared by ``calendar.next`` and
+    ``GET /api/v1/calendar/next``."""
+    end_of_today = local_midnight(now.astimezone(MADRID).date() + dt.timedelta(days=1))
+    # the horizon of upcoming_timed is inclusive: drop a meeting starting exactly at tomorrow's 00:00
+    upcoming = [i for i in upcoming_timed(conn, calendar_ids, now, end_of_today) if i.start < end_of_today]
+    if not upcoming:
+        return None, []
+    item = upcoming[0]
+    return item, related_for(conn, item.attendees, item.organizer, item.title, now)
 
 
 def _first_calendar_ordered(items: list[DayItem], calendar_ids: Sequence[str]) -> list[DayItem]:

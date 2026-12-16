@@ -171,6 +171,25 @@ def inbox_page(
     return items, items[-1]["id"] if more else None
 
 
+def level_counts(conn: sqlite3.Connection, account: str | None = None) -> dict[str, int]:
+    """Rows per level over the whole ``emails`` table (or one account); missing levels are 0."""
+    counts = {"vip": 0, "normal": 0, "noise": 0}
+    sql = "SELECT level, COUNT(*) FROM emails" + (" WHERE account = ?" if account is not None else "")
+    for level, n in conn.execute(sql + " GROUP BY level", (account,) if account is not None else ()):
+        counts[level] = n
+    return counts
+
+
+def email_detail(conn: sqlite3.Connection, email_id: int) -> dict | None:
+    """One email's inbox fields plus ``ingested_at`` and ``duplicate_of``; ``None`` when unknown."""
+    row = conn.execute(
+        "SELECT id, account, from_addr, from_name, subject, level, reason, received_at, ingested_at, labels, "
+        "folder, archived_at, digest_at, digested_at, duplicate_of FROM emails WHERE id = ?",
+        (email_id,),
+    ).fetchone()
+    return None if row is None else {**dict(row), "labels": json.loads(row["labels"])}
+
+
 SENDER_CANDIDATES_MAX = 2000
 
 

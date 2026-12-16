@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from app.bus import EventBus
+from app.changes import Touch, no_touch
 from app.mail import imap
 from app.mail.accounts import EmailAccount
 from app.mail.connector import AccountStatus, AccountWatcher
@@ -46,6 +47,7 @@ class EmailService:
         clock: Callable[[], datetime],
         timings: EmailTimings,
         connect: ImapConnect = imap.connect,
+        touch: Touch = no_touch,
     ):
         self.enabled = bool(accounts)
         self._accounts = {a.name: a for a in accounts}
@@ -62,6 +64,7 @@ class EmailService:
                 clock=clock,
                 timings=timings,
                 connect=connect,
+                touch=touch,
             )
             for a, st in zip(accounts, self._statuses, strict=True)
         ]

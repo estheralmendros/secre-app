@@ -12,7 +12,6 @@ from typing import Any, TypeVar
 from app import builtin_jobs
 from app.agenda import store, summary
 from app.agenda.config import MAX_DAYS_AHEAD
-from app.agenda.model import local_midnight
 from app.agenda.slots import day_slots
 from app.bus import Event
 from app.relative_dates import PARTS_OF_DAY, DateParseError, DayRef, check_range, parse_day
@@ -161,22 +160,7 @@ async def free_slots_execute(params: Mapping[str, Any], ctx: ActionContext) -> M
 async def next_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str, Any]:
     service = _calendar_service(ctx)
     config = service.config
-    today = ctx.now.astimezone(MADRID).date()
-    end_of_today = local_midnight(today + dt.timedelta(days=1))
-
-    def read(conn):
-        # the store horizon is inclusive: drop a meeting starting exactly at tomorrow's 00:00
-        upcoming = [
-            i
-            for i in store.upcoming_timed(conn, config.calendar_ids, ctx.now, end_of_today)
-            if i.start < end_of_today
-        ]
-        if not upcoming:
-            return None, []
-        item = upcoming[0]
-        return item, store.related_for(conn, item.attendees, item.organizer, item.title, ctx.now)
-
-    item, related = await _db(ctx, read)
+    item, related = await _db(ctx, lambda conn: store.next_meeting(conn, config.calendar_ids, ctx.now))
     title, body = summary.format_next(item, related, ctx.now)
     await ctx.notifier.notify(title, body, "default", ["calendar"], None, rule=ctx.rule.id)
     return {

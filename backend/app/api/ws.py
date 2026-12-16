@@ -1,7 +1,15 @@
 """``/ws``: notifications to paired devices. Auth is the first message, never the URL (section 4).
 
 Close codes are a public contract: 1013 over the socket cap, 4401 auth failed or timed out, 4403 device
-revoked. The identity check already ran in the guard (a refused handshake is logged there)."""
+revoked. The identity check already ran in the guard (a refused handshake is logged there).
+
+Messages sent to authenticated sockets (public contract; clients must ignore unknown ``type``s and topics):
+
+- ``{"type": "notification", ...}``: a pushed notification (including ``suppressed``, ``mode``, ``voice``).
+- ``{"type": "changed", "ts": "2026-12-16T07:12:06Z", "topics": ["inbox", "runs"]}``: server state changed.
+  ``topics`` is a sorted subset of ``app.changes.TOPICS`` (inbox, calendar, rules, runs, context, lists).
+  At most one message per second (coalesced, see ``app/changes.py``). It is a hint to re-fetch what the
+  client shows, never data."""
 
 from __future__ import annotations
 

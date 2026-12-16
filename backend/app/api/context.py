@@ -84,6 +84,7 @@ def _body(request: Request, conn: sqlite3.Connection, now: dt.datetime) -> dict[
     names = _device_names(conn, snap)
     mode = snap.mode
     config_file = request.app.state.context_file
+    config = config_file.current
     status = config_file.status
     return {
         "mode": {
@@ -97,8 +98,14 @@ def _body(request: Request, conn: sqlite3.Connection, now: dt.datetime) -> dict[
         "network": _key(snap.network, names),
         "modes": [
             {"id": m.id, "min_priority": m.min_priority, "aliases": list(m.aliases)}
-            for m in config_file.current.modes.values()
+            for m in config.modes.values()
         ],
+        "networks": [
+            {"ssid": n.ssid, "name": n.name, "location": n.location}
+            for n in config_file.current.networks.values()
+        ],
+        "places": sorted(config.places),
+        "override_max_hours": int(config.override_max.total_seconds() // 3600),
         "config": {
             "file": status.file,
             "present": status.present,

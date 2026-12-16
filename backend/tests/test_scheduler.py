@@ -152,6 +152,8 @@ def test_fire_publishes_the_event_and_upserts_state(settings, clock, conn):
 def test_a_full_bus_drops_the_fire_but_explains_it_in_the_history(settings, clock, conn, caplog):
     app, sched = make(settings, clock)
     sched.bus = EventBus(maxsize=1)
+    touches = []
+    sched._touch = lambda *topics: touches.append(topics)
 
     async def go():
         sched.bus.publish(MagicMock(spec=[]))  # fills the queue
@@ -164,6 +166,7 @@ def test_a_full_bus_drops_the_fire_but_explains_it_in_the_history(settings, cloc
     assert conn.execute("SELECT COUNT(*) FROM rule_events").fetchone()[0] == 1
     assert state(conn) == {"rule:r": "2026-12-09T07:00:00Z"}
     assert "scheduled event dropped (bus full) job=rule:r" in caplog.text
+    assert touches == [("runs",)]
 
 
 def test_disabled_rules_have_no_job_and_cron_edits_replace_it(settings, clock, conn):

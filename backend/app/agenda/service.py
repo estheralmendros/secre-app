@@ -19,6 +19,7 @@ from app.agenda.config import CalendarConfig
 from app.agenda.google import CalendarAuthError, CalendarError, GoogleCalendarClient
 from app.agenda.model import CalendarEvent, normalize, sync_window
 from app.bus import EventBus
+from app.changes import Touch, no_touch
 from app.notifier import Notifier
 from app.rules.loader import RuleSet
 from app.timeutil import parse_iso
@@ -67,7 +68,9 @@ class CalendarService:
         notifier: Notifier | None,
         clock: Callable[[], dt.datetime],
         http: httpx.AsyncClient,
+        touch: Touch = no_touch,
     ):
+        self._touch = touch
         self.config = config
         self.enabled = config is not None
         self.lead_minutes: frozenset[int] = frozenset()
@@ -196,8 +199,11 @@ class CalendarService:
         now: dt.datetime,
     ) -> None:
         with self._pool.connection() as conn:
+            before = conn.total_changes
             with db.transaction(conn):
                 store.replace_window(conn, calendar_id, events, window[0], window[1], now)
+            if conn.total_changes != before:
+                self._touch("calendar")
 
     async def _finish(self, now: dt.datetime, ok: bool, error: tuple[str, str] | None) -> None:
         st = self._status

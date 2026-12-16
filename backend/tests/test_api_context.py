@@ -74,6 +74,30 @@ def test_get_on_an_empty_state(paired_client):
     assert body["config"]["present"] is True and body["config"]["error"] is None
 
 
+def test_get_exposes_networks_places_and_override_max_hours(paired_client):
+    body = paired_client.get("/api/v1/context").json()
+    assert body["networks"] == [
+        {"ssid": "MiCasa_5G", "name": "casa", "location": "casa"},
+        {"ssid": "Empresa-Corp", "name": "oficina", "location": "oficina"},
+    ]
+    assert body["places"] == ["casa", "oficina"]
+    assert body["override_max_hours"] == 12
+
+
+def test_context_without_a_file_has_empty_lists_and_the_default_cap(app, paired_client):
+    (app.state.settings.rules_dir / "context.yml").unlink()
+    app.state.context_file.reload()
+    body = paired_client.get("/api/v1/context").json()
+    assert body["networks"] == [] and body["places"] == [] and body["override_max_hours"] == 12
+
+
+def test_mode_responses_include_the_config_lists(paired_client):
+    put = paired_client.put("/api/v1/context/mode", json={"mode": "casa"}).json()
+    assert put["places"] == ["casa", "oficina"] and len(put["networks"]) == 2
+    deleted = paired_client.delete("/api/v1/context/mode").json()
+    assert deleted["override_max_hours"] == 12
+
+
 def test_get_after_events_shows_devices_and_stale_flags(paired_client, clock):
     r = paired_client.post(
         "/api/v1/events", json={"type": "context.wifi_connected", "data": {"ssid": "MiCasa_5G"}}

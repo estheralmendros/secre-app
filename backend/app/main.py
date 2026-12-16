@@ -33,6 +33,7 @@ from app.api.deps import Clock, db_slot
 from app.api.errors import install_handlers
 from app.api.guard import ApiGuardMiddleware
 from app.bus import EventBus
+from app.changes import ChangeFeed
 from app.config import Settings
 from app.context.config import EMPTY_CONTEXT_CONFIG, parse_context_config
 from app.context.plugin import register_provider
@@ -124,6 +125,7 @@ def create_app(
             app.state.pool = db.ConnectionPool(settings.db_path, size=settings.db_pool_size)
         app.state.db_limiter = anyio.CapacityLimiter(app.state.pool.size)  # api/deps.py db_slot
         app.state.ws_hub.bind_loop(asyncio.get_running_loop())
+        app.state.changes.bind_loop(asyncio.get_running_loop())
         if app.state.ntfy_http.is_closed:  # a second lifespan cycle
             app.state.ntfy_http = build_notifier(app)
         consumer: asyncio.Task | None = None
@@ -148,6 +150,7 @@ def create_app(
                 notifier=app.state.notifier,
                 clock=app.state.clock,
                 http=calendar_http,
+                touch=app.state.changes.touch,
             )
             app.state.services["calendar"] = calendar_service
             search_service = SearchService(
@@ -178,6 +181,7 @@ def create_app(
                 clock=app.state.clock,
                 timings=app.state.email_timings,
                 connect=imap_connect or imap.connect,
+                touch=app.state.changes.touch,
             )
             app.state.services["email"] = email_service
             if email_service.enabled:
@@ -212,6 +216,7 @@ def create_app(
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
+            app.state.changes.bind_loop(None)
             if consumer is not None:
                 await _cancel(consumer)
             if calendar_http is not None:
@@ -242,6 +247,8 @@ def create_app(
     app.state.rate_limiter = auth.RateLimiter(settings.rate_per_minute, settings.rate_burst)
     app.state.pair_lockout = auth.PairLockout()
     app.state.ws_hub = WsHub()
+    app.state.changes = ChangeFeed(app.state.ws_hub, app.state.clock)
+    app.state.services["changes"] = app.state.changes  # rule actions: app.changes.touch_from
     app.state.ws_timings = ws_api.WsTimings()
     app.state.email_timings = EmailTimings()
     app.state.ntfy_http = build_notifier(app)
@@ -261,7 +268,11 @@ def create_app(
         clock=app.state.clock,
     )
     app.state.services["context"] = ContextService(
-        lambda: app.state.pool, app.state.context_file, app.state.bus, app.state.clock
+        lambda: app.state.pool,
+        app.state.context_file,
+        app.state.bus,
+        app.state.clock,
+        touch=app.state.changes.touch,
     )
     register_provider(app.state.registry, app.state.services["context"])
     app.state.commands_file = SideFile(
@@ -292,8 +303,14 @@ def create_app(
         app.state.registry,
         job_context=job_context,
         slot=lambda: db_slot(app),
+        touch=app.state.changes.touch,
     )
     app.state.ruleset_hooks.append(app.state.scheduler.rebuild)
+
+    async def touch_rules(_ruleset: RuleSet) -> None:
+        app.state.changes.touch("rules")
+
+    app.state.ruleset_hooks.append(touch_rules)
     install_handlers(app)
     app.add_middleware(ApiGuardMiddleware)
     app.include_router(health_api.router)

@@ -35,7 +35,7 @@ def test_load_triage_lists(conn):
 
 
 def test_load_triage_lists_empty(conn):
-    assert store.load_triage_lists(conn) == TriageLists(frozenset(), (), ())
+    assert store.load_triage_lists(conn) == TriageLists(frozenset(), frozenset(), (), ())
 
 
 def test_sync_state_upsert(conn):

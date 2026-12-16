@@ -27,6 +27,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app import db
 from app.bus import BusFull, Event, EventBus
+from app.changes import Touch, no_touch
 from app.rules.loader import RuleSet
 from app.rules.registry import JobContext, JobSpec, Registry
 from app.rules.runner import insert_rule_event, insert_rule_run
@@ -49,6 +50,7 @@ class AssistantScheduler:
         *,
         job_context: Callable[[dt.datetime], JobContext] | None = None,
         slot: Callable[[], Any] | None = None,
+        touch: Touch = no_touch,
     ):
         """``slot`` returns an async context manager reserving a pooled connection (``api.deps.db_slot``);
         every pooled borrow made here waits for it, like requests do. Without it nothing is awaited."""
@@ -58,6 +60,7 @@ class AssistantScheduler:
         self._registry = registry
         self._job_context = job_context
         self._slot = slot or contextlib.nullcontext
+        self._touch = touch
         self._job_tasks: set[asyncio.Task] = set()  # running registered jobs, cancelled on shutdown
         self._scheduler: AsyncIOScheduler | None = None
         self._ruleset = RuleSet()
@@ -178,6 +181,7 @@ class AssistantScheduler:
         except BusFull:
             log.error("scheduled event dropped (bus full) job=%s", job_id)
             await self._db(self._record_dropped, event, rule_id, now, late)
+            self._touch("runs")
         await self._db(self._upsert_state, job_id, now)
 
     def _record_dropped(self, event: Event, rule_id: str, now: dt.datetime, late: bool) -> None:

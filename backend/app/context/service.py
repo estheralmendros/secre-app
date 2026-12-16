@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from app import db
 from app.bus import BusFull, Event, EventBus
+from app.changes import Touch, no_touch
 from app.context import state, store
 from app.context.config import ContextConfig
 from app.context.state import ContextChange, ContextSnapshot, StateRow, Write
@@ -63,7 +64,9 @@ class ContextService:
         config: SideFile[ContextConfig],
         bus: EventBus,
         clock: Callable[[], dt.datetime],
+        touch: Touch = no_touch,
     ):
+        self._touch = touch
         self._pool = pool
         self._config = config
         self._bus = bus
@@ -144,6 +147,8 @@ class ContextService:
     def publish_changes(
         self, changes: Sequence[ContextChange], source: Source, origin: str, *, threadsafe: bool
     ) -> None:
+        if changes:
+            self._touch("context")
         publish = self._bus.publish_threadsafe if threadsafe else self._bus.publish
         for c in changes:
             data: dict[str, Any] = {

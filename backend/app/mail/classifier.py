@@ -30,15 +30,17 @@ _BULK_PRECEDENCE = frozenset({"bulk", "list", "junk"})
 @dataclass(frozen=True)
 class TriageLists:
     vip: frozenset[str]  # casefolded addresses
-    muted: tuple[str, ...]  # casefolded domains, leading '@'/'.' stripped, empties dropped
+    muted_addresses: frozenset[str]  # casefolded exact addresses (value has '@' after position 0)
+    muted_domains: tuple[str, ...]  # casefolded domains, leading '@'/'.' stripped, empties dropped
     patterns: tuple[str, ...]  # raw regex strings (never casefolded)
 
     @classmethod
     def from_values(cls, vip: Iterable[str], muted: Iterable[str], patterns: Iterable[str]) -> TriageLists:
-        domains = (v.strip().casefold().lstrip("@.") for v in muted)
+        parsed = [_parse_muted(v) for v in muted]
         return cls(
             vip=frozenset(v.strip().casefold() for v in vip if v.strip()),
-            muted=tuple(dict.fromkeys(d for d in domains if d)),
+            muted_addresses=frozenset(value for kind, value in parsed if kind == "address"),
+            muted_domains=tuple(dict.fromkeys(value for kind, value in parsed if kind == "domain")),
             patterns=tuple(p for p in patterns if p),
         )
 
@@ -55,8 +57,45 @@ def compile_pattern(p: str) -> regex.Pattern:
     return regex.compile(p, PATTERN_FLAGS)
 
 
-def _is_muted(domain: str, muted: tuple[str, ...]) -> bool:
-    return any(domain == d or domain.endswith("." + d) for d in muted)
+def _parse_muted(raw: str) -> tuple[str, str]:
+    """``(kind, value)`` of a ``muted`` entry: kind is ``address``, ``domain`` or ``ignored``.
+
+    A value with ``@`` after position 0 is an exact address (malformed ones such as ``ana@`` are ignored);
+    anything else is a domain with leading ``@``/``.`` stripped.
+    """
+    value = raw.strip().casefold()
+    local, at, domain = value.rpartition("@")
+    if at and local:
+        return ("address", value) if domain and "@" not in local else ("ignored", "")
+    value = value.lstrip("@.")
+    return ("domain", value) if value else ("ignored", "")
+
+
+def _domain_matches(domain: str, d: str) -> bool:
+    return domain == d or domain.endswith("." + d)
+
+
+def _is_muted(addr: str, lists: TriageLists) -> bool:
+    addr = addr.casefold()
+    domain = addr.rpartition("@")[2] if "@" in addr else ""
+    return addr in lists.muted_addresses or any(_domain_matches(domain, d) for d in lists.muted_domains)
+
+
+def matching_list_values(
+    from_addr: str, vip_values: Iterable[str], muted_values: Iterable[str]
+) -> tuple[list[str], list[str]]:
+    """Raw stored ``vip`` and ``muted`` values that match the sender now (same parsing as ``classify``)."""
+    addr = from_addr.strip().casefold()
+    domain = addr.rpartition("@")[2] if "@" in addr else ""
+    vip = [v for v in vip_values if v.strip() and v.strip().casefold() == addr]
+    muted = []
+    for raw in muted_values:
+        kind, value = _parse_muted(raw)
+        if (kind == "address" and value == addr) or (
+            kind == "domain" and domain and _domain_matches(domain, value)
+        ):
+            muted.append(raw)
+    return vip, muted
 
 
 def _pattern_matches(
@@ -97,10 +136,10 @@ def _is_newsletter(msg: ParsedEmail) -> bool:
 def classify(
     msg: ParsedEmail, lists: TriageLists, on_pattern_problem: Callable[[str, str], None] | None = None
 ) -> Classification:
-    """First match wins: vip, muted domain, pattern, newsletter headers, default."""
+    """First match wins: vip, muted (address or domain), pattern, newsletter headers, default."""
     if msg.from_addr.casefold() in lists.vip:
         return Classification("vip", "vip")
-    if _is_muted(msg.from_domain, lists.muted):
+    if _is_muted(msg.from_addr, lists):
         return Classification("noise", "muted")
     if _pattern_matches(msg, lists.patterns, on_pattern_problem):
         return Classification("noise", "pattern")

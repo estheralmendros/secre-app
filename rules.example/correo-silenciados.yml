@@ -1,4 +1,4 @@
-# Remitentes silenciados o que coinciden con un patrón: se archivan (salen de la bandeja de entrada).
+# Remitentes silenciados (lista muted: direcciones exactas o dominios) o que coinciden con un patrón: se archivan (salen de la bandeja de entrada).
 # Empieza en dry_run: pon dry_run: false cuando confíes en ella.
 id: correo-silenciados
 description: Archive muted and pattern-matched mail
