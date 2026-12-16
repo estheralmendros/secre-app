@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Secre</string>
+    <string name="placeholder_title">Secre</string>
+    <string name="placeholder_message">Esta pantalla llega pronto.</string>
+
+    <!-- Navigation -->
+    <string name="tab_today">Hoy</string>
+    <string name="tab_inbox">Bandeja</string>
+    <string name="tab_search">Buscar</string>
+    <string name="tab_rules">Reglas</string>
+    <string name="back">Atrás</string>
+    <string name="settings_action">Ajustes</string>
+
+    <!-- Screen titles -->
+    <string name="screen_today">Secre</string>
+    <string name="screen_inbox">Bandeja</string>
+    <string name="screen_search">Buscar</string>
+    <string name="screen_rules">Reglas</string>
+    <string name="screen_settings">Ajustes</string>
+    <string name="screen_lists">Listas</string>
+    <string name="screen_email">Correo</string>
+    <string name="screen_related_mail">Correos relacionados</string>
+    <string name="screen_rule_editor">Regla</string>
+    <string name="screen_run_history">Historial</string>
+    <string name="screen_pairing">Emparejar</string>
+    <string name="screen_unpaired">Sin emparejar</string>
+    <string name="sheet_voice">Dictar</string>
+    <string name="sheet_mode">Modo</string>
+
+    <!-- Components -->
+    <string name="voice_fab">Dictar</string>
+    <string name="secre_avatar">Secre</string>
+    <string name="search_mic">Dictar búsqueda</string>
+    <string name="rule_switch_enable">Activar %1$s</string>
+    <string name="rule_switch_disable">Desactivar %1$s</string>
+
+    <!-- Connection banner -->
+    <string name="banner_no_network">Sin conexión. Te enseño lo último que cargué.</string>
+    <string name="banner_tailscale_off">Tailscale está apagado en este teléfono.</string>
+    <string name="banner_pi_unreachable">La Pi no responde. Tailscale está activo; puede que la Pi o el asistente estén apagados o sin red.</string>
+    <string name="banner_pi_error">La Pi responde, pero tiene un problema (base de datos o planificador).</string>
+    <string name="banner_forbidden_identity">Tu cuenta de Tailscale no tiene acceso a la Pi.</string>
+    <string name="banner_open_tailscale">Abrir Tailscale</string>
+    <string name="banner_retry">Reintentar</string>
+
+    <!-- Pairing -->
+    <string name="pairing_welcome">Hola, soy Secre. Para empezar, empareja este teléfono con tu Pi.</string>
+    <string name="pairing_step1">En la Pi, ejecuta:</string>
+    <string name="pairing_command" translatable="false">sudo assistant-cli pair --name mi-movil</string>
+    <string name="pairing_step2">Escanea el código QR que aparece.</string>
+    <string name="pairing_scan">Escanear código QR</string>
+    <string name="pairing_manual">Introducir el código a mano</string>
+    <string name="pairing_field_server">Servidor</string>
+    <string name="pairing_server_placeholder" translatable="false">https://pi.tu-red.ts.net:8443</string>
+    <string name="pairing_field_code">Código</string>
+    <string name="pairing_code_placeholder" translatable="false">ABCD-2345</string>
+    <string name="pairing_field_name">Nombre del dispositivo (opcional)</string>
+    <string name="pairing_submit">Emparejar</string>
+    <string name="pairing_busy">Emparejando…</string>
+    <string name="pairing_retry_in">Vuelve a intentarlo en %1$d min.</string>
+    <string name="pairing_success">Emparejado como «%1$s»</string>
+    <string name="pairing_error_no_network">Sin conexión. Activa Tailscale y vuelve a intentarlo.</string>
+    <string name="pairing_error_unreachable">La Pi no responde. Comprueba que Tailscale está activo y que la dirección es correcta.</string>
+    <string name="pairing_error_unhealthy">La Pi responde, pero tiene un problema. No he gastado el código; inténtalo en un momento.</string>
+    <string name="pairing_error_busy">El asistente está ocupado; inténtalo de nuevo.</string>
+    <string name="pairing_error_scanner">No he podido abrir el escáner. Introduce el código a mano.</string>
+    <string name="pairing_error_unexpected">La Pi respondió algo inesperado. Inténtalo de nuevo.</string>
+
+    <!-- Unpaired -->
+    <string name="unpaired_message">Este teléfono ya no está emparejado con la Pi.</string>
+    <string name="unpaired_revoked">Has revocado este teléfono desde la Pi o desde otro dispositivo.</string>
+    <string name="unpaired_repair">Emparejar de nuevo</string>
+</resources>

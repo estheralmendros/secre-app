@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon background (accent, D13 placeholder) and window background before Compose draws. -->
+    <color name="ic_launcher_background">#6D4AE8</color>
+    <color name="window_background">#F3F0FA</color>
+</resources>

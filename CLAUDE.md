@@ -6,7 +6,7 @@ Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (
 fully separate app (own user, dirs, DB, unit). Features plug in through the rules registry.
 
 **Local-only personal repo:** no git remotes. Never push, never create PRs. Specs (git-ignored) live in
-`specs/{core-platform,email-triage,calendar,local-search,phone-signals}/`: `prd.md` shared context/config/DB/API,
+`specs/<feature>/` (core-platform, email-triage, calendar, local-search, phone-signals, mobile-app): `prd.md` shared context/config/DB/API,
 `prd2.md`.. parts, `implementation-notes.md` what was built and deviations.
 
 **Version**: `version.txt` is the single source; `backend/app/__init__.py` reads it into `__version__`
@@ -22,6 +22,7 @@ fully separate app (own user, dirs, DB, unit). Features plug in through the rule
 | `make test-deploy` | `bash -n` + shellcheck on `deploy/**/*.sh`, each `deploy/tests/test_*.sh` |
 | `make lint` / `make format` | `ruff check` + `ruff format --check` / `ruff format` + `ruff check --fix` |
 | `make deploy` | `test` + `lint`, then `deploy/deploy.sh` (rsync, `remote_deploy.sh`: snapshot, migrate, restart, health poll); PowerShell twin `.\deploy\deploy.ps1 -PiHost <pi> [-SkipChecks]` |
+| `make mobile-test` / `make mobile-build` | Android app (`mobile/`, needs JDK + Android SDK; not part of `make test`/`deploy`): `./gradlew test` / `assembleDebug` |
 | `make test-pi-compat` | optional (docker): tests on Python 3.11 + SQLite 3.40 |
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout`.
@@ -55,6 +56,7 @@ backend/app/
   agenda/        config, google, oauth, store, service, slots, related, starting, summary, plugin (read-only sync; `calendar.summary|free_slots|next`)
   voice/         normalize (fold, offset map), commands (`commands.yml`; pure), dispatcher (`app.state.voice`; runs as `voice:<id>`); `relative_dates.py`
 backend/tests/   pytest; conftest.py has FakeClock, settings, app, client, paired_client
+mobile/          Android app "Secre" (Kotlin + Compose, package `es.secre`, Gradle wrapper committed; `versionName` from `version.txt`). `core/{api,auth,net,live,time}` (REST client, Keystore token, connection state machine, WS + `RefreshCoordinator`), `ui/{theme,components,pairing}`, `nav/`, `AppGraph` (manual DI). Specs `specs/mobile-app/`
 deploy/          assistant.service, hardening/, *.example, assistant-cli.sh, ntfy/server.yml, setup_assistant.sh,
                  deploy.sh / deploy.ps1 / remote_deploy.sh, check_assistant_exposure.sh, INSTALL.md, tests/test_*.sh (fake commands)
 ```
@@ -81,6 +83,7 @@ deploy/          assistant.service, hardening/, *.example, assistant-cli.sh, ntf
   Ruff: line 110, `py311`. Runtime deps: exactly the 12 of `requirements.txt` (closure pinned in `constraints.txt`;
   regenerate on change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
+- Mobile UI strings are Spanish in `strings.xml` (none hard-coded); the app holds no business logic (presentation, transport policy only); `cleartext` off, no CAMERA permission, token only Keystore-encrypted.
 - The search index `search.db` is a separate, rebuildable SQLite file (own migrations in `app/search/migrations/`,
   not in backups); search reads `emails`/`events` and never writes `assistant.db`.
 
@@ -101,8 +104,7 @@ One file `<rules_dir>/<id>.yml` per rule: `id` (= file stem), `description`, `en
 (-1000..1000), `stop`, `when` (trigger: an event type, or `schedule: {cron, timezone}`), optional `if` tree
 (`all` / `any` / `not` with `in_list`, `matches`, time/day keys), `then` (non-empty list of single-key actions:
 `notify`, `webhook`, `rule.enable`, `rule.disable`, plus registered ones). Strings are sandboxed Jinja. Unknown keys
-invalidate a rule; the loader reloads live and an invalid file is reported (`invalid` in `GET /api/v1/rules`) and
-drops that rule until fixed, never affecting the others (keep-last-valid is only for the side files `context.yml`/`commands.yml`). Examples: `rules.example/`.
+invalidate a rule: reloaded live, reported in `invalid` (`GET /api/v1/rules`), dropped until fixed (keep-last-valid is only for side files). Examples: `rules.example/`.
 
 ## Hard rules (never violate)
 
@@ -119,8 +121,7 @@ drops that rule until fixed, never affecting the others (keep-last-valid is only
 
 ## Restore a backup
 
-Decrypt on the PC (`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`), then follow `deploy/INSTALL.md`
-(copy `assistant.db` + `rules/`, drop `-wal`/`-shm`, `assistant-cli migrate`). Feature configs and `search.db` are not backed up.
+`age -d -i assistant-backup.key assistant-<ts>.tar.age | tar x`, then `deploy/INSTALL.md`. Feature configs and `search.db` are not backed up.
 
 ## Testing approach
 

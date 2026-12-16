@@ -1,0 +1,110 @@
+package es.secre.ui.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import es.secre.R
+import es.secre.ui.theme.LocalSecreColors
+import es.secre.ui.theme.SecreDimens
+import es.secre.ui.theme.SecreShapes
+import es.secre.ui.theme.SecreType
+import es.secre.ui.theme.fabShadow
+
+/** 48 dp round icon button (header actions, search mic). */
+@Composable
+fun RoundIconButton(
+    @DrawableRes icon: Int,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    container: Color = LocalSecreColors.current.surface,
+    tint: Color = LocalSecreColors.current.onSurface,
+) {
+    Box(
+        modifier
+            .size(SecreDimens.iconButton)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SecreIcon(icon, contentDescription, tint)
+    }
+}
+
+/** 44 dp pill button, 14/700 text, optional leading icon. */
+@Composable
+fun PillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    container: Color = LocalSecreColors.current.accent,
+    content: Color = LocalSecreColors.current.onAccent,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .height(SecreDimens.button)
+            .clip(SecreShapes.pill)
+            .background(container)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) SecreIcon(icon, null, content, size = SecreDimens.iconSmall)
+        Text(text, style = SecreType.button, color = content)
+    }
+}
+
+/** The 60 dp voice button: the only shadow of the app. */
+@Composable
+fun VoiceFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalSecreColors.current
+    Box(
+        modifier
+            .size(SecreDimens.fab)
+            .fabShadow()
+            .clip(SecreShapes.fab)
+            .background(colors.accent)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SecreIcon(R.drawable.ic_mic, stringResource(R.string.voice_fab), colors.onAccent, size = 26.dp)
+    }
+}
+
+/** Borderless text action (accent text, 48 dp tall touch target). */
+@Composable
+fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(
+        modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .height(48.dp)
+            .clip(SecreShapes.pill)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = SecreType.button, color = LocalSecreColors.current.accentText)
+    }
+}
