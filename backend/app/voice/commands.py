@@ -35,7 +35,8 @@ SUGGEST_MAX = 3
 SUGGEST_CUTOFF = 0.6
 
 MAX_COMMANDS = 100
-ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+ID_MAX = 64
+ID_RE = re.compile(rf"^[a-z][a-z0-9-]{{0,{ID_MAX - 1}}}$")
 GROUP_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 RESERVED_GROUPS = frozenset({"event", "now", "rule", "context", "text"})
 DESCRIPTION_MAX = 200
@@ -50,7 +51,7 @@ class Command:
     id: str
     description: str
     pattern: str  # as written
-    compiled: Any  # regex.Pattern of fold_pattern(pattern), IGNORECASE | VERSION0
+    compiled: regex.Pattern[str]  # of fold_pattern(pattern), IGNORECASE | VERSION0
     groups: tuple[str, ...]  # named groups
     examples: tuple[str, ...]  # as written
     then: tuple[ActionCall, ...]
@@ -60,7 +61,7 @@ class Command:
 @dataclass(frozen=True)
 class CommandSet:
     commands: tuple[Command, ...]  # file order = match order
-    folded_examples: tuple[tuple[str, str], ...]  # (folded example, command id), for suggestions
+    folded_examples: tuple[tuple[str, str, str], ...]  # (folded, command id, as written), for suggestions
 
 
 EMPTY_COMMANDS = CommandSet((), ())
@@ -75,12 +76,8 @@ class CommandMatch:
 # --- parsing ------------------------------------------------------------------------------------------
 
 
-def _line(node: Any, key: Any = None) -> int | None:
-    return node_line(node, key)
-
-
 def _fail(message: str, node: Any = None, key: Any = None) -> SideFileError:
-    return SideFileError(message, _line(node, key) if node is not None else None)
+    return SideFileError(message, node_line(node, key) if node is not None else None)
 
 
 def _string(cmd: Any, key: str, where: str, maximum: int, *, required: bool) -> str | None:
@@ -105,7 +102,7 @@ def _parse_command(i: int, cmd: Any, registry: Registry, seen: set[str], file_ha
         if key not in _KEYS:
             raise _fail(f"{where}: unknown key '{key}'", cmd, key)
 
-    cmd_id = _string(cmd, "id", where, 64, required=True)
+    cmd_id = _string(cmd, "id", where, ID_MAX, required=True)
     if ID_RE.fullmatch(cmd_id) is None:
         raise _fail(f"{where}.id: must match ^[a-z][a-z0-9-]{{0,63}}$", cmd, "id")
     if cmd_id in seen:
@@ -134,7 +131,10 @@ def _parse_command(i: int, cmd: Any, registry: Registry, seen: set[str], file_ha
         if len(example) > EXAMPLE_MAX:
             raise _fail(f"{ewhere}: must be at most {EXAMPLE_MAX} characters", examples, j)
         try:
-            ok = compiled.fullmatch(normalize(example).text, timeout=MATCH_TIMEOUT_S) is not None
+            ok = (
+                compiled.fullmatch(normalize(example).text, timeout=MATCH_TIMEOUT_S, concurrent=True)
+                is not None
+            )
         except TimeoutError:
             ok = False
         if not ok:
@@ -199,7 +199,7 @@ def parse_commands(text: str, registry: Registry) -> CommandSet:
     file_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
     seen: set[str] = set()
     commands = tuple(_parse_command(i, item, registry, seen, file_hash) for i, item in enumerate(items))
-    folded = tuple((fold(ex), c.id) for c in commands for ex in c.examples)
+    folded = tuple((fold(ex), c.id, ex) for c in commands for ex in c.examples)
     return CommandSet(commands, folded)
 
 
@@ -236,11 +236,10 @@ def suggest(commands: CommandSet, n: Normalized) -> tuple[str, ...]:
     q = n.text[:SUGGEST_TEXT_CHARS]
     if not q or not commands.folded_examples:
         return ()
-    written = [ex for c in commands.commands for ex in c.examples]
     matcher = SequenceMatcher()
     matcher.set_seq2(q)
     best: dict[str, tuple[float, int]] = {}  # command id -> (ratio, example index)
-    for idx, (folded, cmd_id) in enumerate(commands.folded_examples):
+    for idx, (folded, cmd_id, _) in enumerate(commands.folded_examples):
         matcher.set_seq1(folded)
         if matcher.real_quick_ratio() < SUGGEST_CUTOFF or matcher.quick_ratio() < SUGGEST_CUTOFF:
             continue
@@ -248,4 +247,4 @@ def suggest(commands: CommandSet, n: Normalized) -> tuple[str, ...]:
         if ratio >= SUGGEST_CUTOFF and (cmd_id not in best or ratio > best[cmd_id][0]):
             best[cmd_id] = (ratio, idx)
     ranked = sorted(best.values(), key=lambda t: -t[0])[:SUGGEST_MAX]
-    return tuple(written[idx] for _, idx in ranked)
+    return tuple(commands.folded_examples[idx][2] for _, idx in ranked)

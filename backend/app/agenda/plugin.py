@@ -165,7 +165,12 @@ async def next_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping
     end_of_today = local_midnight(today + dt.timedelta(days=1))
 
     def read(conn):
-        upcoming = store.upcoming_timed(conn, config.calendar_ids, ctx.now, end_of_today)
+        # the store horizon is inclusive: drop a meeting starting exactly at tomorrow's 00:00
+        upcoming = [
+            i
+            for i in store.upcoming_timed(conn, config.calendar_ids, ctx.now, end_of_today)
+            if i.start < end_of_today
+        ]
         if not upcoming:
             return None, []
         item = upcoming[0]

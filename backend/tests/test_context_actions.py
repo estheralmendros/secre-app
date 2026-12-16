@@ -293,3 +293,15 @@ def test_without_the_context_service(settings, conn):
     fire(app)
     r, a = last(conn)
     assert r["status"] == "error" and a["error"] == "context disabled"
+
+
+def test_clear_override_without_db_slot_is_an_action_error():
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.context.plugin import clear_override_execute
+    from app.rules.actions import ActionError
+
+    ctx = SimpleNamespace(services={"context": SimpleNamespace()}, db_slot=None)
+    with pytest.raises(ActionError, match="database not available"):
+        asyncio.run(clear_override_execute({}, ctx))

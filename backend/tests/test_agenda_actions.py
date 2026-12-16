@@ -10,6 +10,7 @@ import httpx
 import pytest
 import respx
 
+from app.agenda.related import RELATED_MAX
 from app.bus import Event
 from app.rules.model import RuleError, parse_rule
 from tests.agenda_runtime import insert_event, make_app
@@ -350,6 +351,25 @@ def test_free_slots_part_of_day_replaces_working_hours(settings, tmp_path, conn)
 
 
 @respx.mock
+def test_free_slots_part_of_day_on_the_spring_dst_day(settings, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    clock = FakeClock(dt.datetime(2027, 3, 22, 6, 30, tzinfo=dt.UTC))  # Monday; Sunday 28th is the DST day
+    app, _ = make_app(
+        settings, clock, tmp_path, rules_then("- calendar.free_slots: {day: domingo por la mañana}")
+    )
+    insert_event(
+        conn,
+        "m",
+        dt.datetime(2027, 3, 28, 8, 0, tzinfo=dt.UTC),
+        dt.datetime(2027, 3, 28, 9, 0, tzinfo=dt.UTC),
+    )
+    fire(app)
+    body = sent(route)
+    assert body["title"] == "Huecos libres: domingo 28 de marzo (mañana)"
+    assert body["message"] == "08:00-10:00 (120 min)\n11:00-14:00 (180 min)"  # 10:00-11:00 CEST is busy
+
+
+@respx.mock
 def test_free_slots_non_working_day_and_min_minutes(settings, tmp_path, conn):
     route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
     app, _, _ = build(
@@ -422,10 +442,33 @@ def test_next_picks_the_earliest_upcoming_with_related(settings, tmp_path, conn)
     body = sent(route)
     assert body["title"] == "Próxima reunión: 09:30 Daily"
     assert body["message"] == (
-        "09:30-10:00 · Meet\nEmpieza en 120 min".replace("120 min", "2 h 0 min")
-        + "\nCorreos relacionados:\nAna — Presupuesto Q1"
+        "09:30-10:00 · Meet\nEmpieza en 2 h 0 min\nCorreos relacionados:\nAna — Presupuesto Q1"
     )
     assert action_result(conn)["detail"] == {"event_id": "d", "start": "2026-12-14T08:30:00Z", "related": 1}
+
+
+@respx.mock
+def test_next_event_at_midnight_tomorrow_is_not_today(settings, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    app, _, _ = build(settings, tmp_path, rules_then("- calendar.next: {}"), working_hours=HOURS)
+    midnight = dt.datetime(2026, 12, 14, 23, 0, tzinfo=dt.UTC)  # 00:00 Madrid on Tuesday
+    insert_event(conn, "mid", midnight, midnight + dt.timedelta(hours=1), title="Medianoche")
+    fire(app)
+    assert sent(route)["message"] == "No te quedan reuniones hoy."
+    assert action_result(conn)["detail"] == {"event_id": None, "start": None, "related": 0}
+
+
+@respx.mock
+def test_next_related_lines_are_limited_to_related_max(settings, tmp_path, conn):
+    route = respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    app, _, _ = build(settings, tmp_path, rules_then("- calendar.next: {}"), working_hours=HOURS)
+    insert_event(conn, "d", at(9, 30), at(10), title="Daily", attendees='["ana@example.com"]')
+    for i in range(RELATED_MAX + 2):
+        insert_email(conn, "ana@example.com", f"Asunto {i}", f"2026-12-13T10:0{i}:00Z")
+    fire(app)
+    lines = sent(route)["message"].split("Correos relacionados:\n")[1].split("\n")
+    assert len(lines) == RELATED_MAX
+    assert action_result(conn)["detail"]["related"] == RELATED_MAX
 
 
 @respx.mock

@@ -9,10 +9,11 @@ from app.api.deps import require_device
 from app.api.errors import validation
 from app.api.schemas import Strict
 from app.timeutil import iso_utc
+from app.voice.commands import TEXT_MAX_CHARS
 
 router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 
-TEXT_ERROR = "El texto debe tener entre 1 y 500 caracteres."
+TEXT_ERROR = f"El texto debe tener entre 1 y {TEXT_MAX_CHARS} caracteres."
 
 
 class VoiceRequest(Strict):
@@ -22,7 +23,7 @@ class VoiceRequest(Strict):
 @router.post("")
 async def post_voice(body: VoiceRequest, request: Request, device: auth.Device = Depends(require_device)):
     text = body.text.strip()
-    if not 1 <= len(text) <= 500:
+    if not 1 <= len(text) <= TEXT_MAX_CHARS:
         raise validation(TEXT_ERROR, "text")
     result = await request.app.state.voice.dispatch(text, device_id=device.id, via="api")
     return {

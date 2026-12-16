@@ -80,6 +80,8 @@ def test_places_rules():
     fails("places: x\n", "places", 1)
     fails("places: [Casa]\n", "Casa", 1)
     fails("places: [a, a]\n", "duplicate", 1)
+    fails("places:\n  - a\n  - A\n", "A", 3)
+    fails("places:\n  - a\n  - a\n", "duplicate", 3)
     fails("places: [" + ",".join(f"p{i}" for i in range(51)) + "]\n", "50")
     fails("places: [1a]\n", "1a")
 
@@ -97,6 +99,7 @@ def test_modes_rules():
     fails("modes:\n  casa: {}\n  otro: {aliases: [Casa]}\n", "duplicate", 3)
     fails("modes:\n  no-molestar: {}\n  b: {aliases: ['no molestar']}\n", "duplicate", 3)
     fails("modes:\n  a: {aliases: [x, X]}\n", "duplicate", 2)
+    fails('modes:\n  a: {aliases: ["más tarde"]}\n  b: {aliases: ["mas  tarde"]}\n', "duplicate", 3)
 
 
 @pytest.mark.parametrize("p", ["min", "low", "default", "high", "max"])

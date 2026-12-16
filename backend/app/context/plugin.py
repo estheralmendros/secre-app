@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import logging
 import re
@@ -13,13 +12,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from app.context.config import NAME_RE, ContextConfig
+from app.context.config import mode_key as _key
 from app.context.state import ContextError
 from app.relative_dates import DateParseError, parse_until
 from app.rules.actions import ActionError
 from app.rules.model import RuleError
 from app.rules.registry import ActionContext, EvalContext
 from app.timeutil import MADRID, iso_utc
-from app.voice.normalize import fold
 
 if TYPE_CHECKING:
     from app.context.service import ContextService
@@ -89,10 +88,6 @@ _SET_KEYS = ("mode", "until", "manual")
 _WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 
-def _key(text: str) -> str:
-    return " ".join(fold(text).replace("-", " ").split())
-
-
 def resolve_mode(config: ContextConfig, text: str) -> str | None:
     """The mode id whose folded id or alias equals the folded ``text`` (``-`` read as a space)."""
     wanted = _key(text)
@@ -146,7 +141,9 @@ def _service(ctx: ActionContext):
 
 
 def _slot(ctx: ActionContext):
-    return ctx.db_slot if ctx.db_slot is not None else contextlib.nullcontext
+    if ctx.db_slot is None:
+        raise ActionError("database not available")
+    return ctx.db_slot
 
 
 async def _say(ctx: ActionContext, body: str) -> None:
@@ -223,10 +220,11 @@ async def set_mode_execute(params: Mapping[str, Any], ctx: ActionContext) -> Map
 
 async def clear_override_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping[str, Any]:
     service = _service(ctx)
-    had_override = service.snapshot(ctx.now).mode.override is not None
+    slot = _slot(ctx)
     result = await service.clear_override(
-        origin=origin_for(ctx.rule.id), device_id=ctx.event.device_id, db_slot=_slot(ctx)
+        origin=origin_for(ctx.rule.id), device_id=ctx.event.device_id, db_slot=slot
     )
+    had_override = result.cleared
     value = result.snapshot.mode.value
     shown = None if value is None else mode_display(service.config, value)
     if had_override:

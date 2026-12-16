@@ -17,6 +17,7 @@ from ruamel.yaml.error import YAMLError
 
 from app.notifier import PRIORITIES
 from app.rules.sidefile import SideFileError
+from app.voice.normalize import fold
 
 NAME_RE = r"^[a-z][a-z0-9-]{0,31}$"
 UNKNOWN_NETWORK = "otra"
@@ -111,10 +112,11 @@ def _places(doc: Any) -> frozenset[str]:
     if len(seq) > 50:
         raise SideFileError("places: at most 50 entries", line)
     seen: set[str] = set()
-    for item in seq:
-        name = _name(item, "place", line)
+    for i, item in enumerate(seq):
+        iline = _item_line(seq, i)
+        name = _name(item, "place", iline)
         if name in seen:
-            raise SideFileError(f"duplicate place {name!r}", line)
+            raise SideFileError(f"duplicate place {name!r}", iline)
         seen.add(name)
     return frozenset(seen)
 
@@ -152,8 +154,9 @@ def _networks(doc: Any, places: frozenset[str]) -> dict[str, Network]:
     return out
 
 
-def _fold(text: str) -> str:
-    return text.casefold().replace("-", " ")
+def mode_key(text: str) -> str:
+    """The key under which mode ids and aliases are unique and resolved (shared with ``resolve_mode``)."""
+    return " ".join(fold(text).replace("-", " ").split())
 
 
 def _modes(doc: Any) -> dict[str, Mode]:
@@ -168,7 +171,7 @@ def _modes(doc: Any) -> dict[str, Mode]:
     used: set[str] = set()
 
     def claim(text: str, what: str, at: int | None) -> None:
-        folded = _fold(text)
+        folded = mode_key(text)
         if folded in used:
             raise SideFileError(f"duplicate mode {what} {text!r}", at)
         used.add(folded)
@@ -193,7 +196,7 @@ def _modes(doc: Any) -> dict[str, Mode]:
                 )
         claim(mid, "id", mline)
         for alias in aliases:
-            if _fold(alias) != _fold(mid):  # an alias may spell its own id ("no molestar")
+            if mode_key(alias) != mode_key(mid):  # an alias may spell its own id ("no molestar")
                 claim(alias, "alias", mline)
         out[mid] = Mode(mid, prio, tuple(aliases))
     return out

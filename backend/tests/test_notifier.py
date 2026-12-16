@@ -326,3 +326,8 @@ def test_records_are_kept_even_when_ntfy_fails():
         return records
 
     assert run(go()) == [NotifyRecord("t", "default", False, None)]
+
+
+def test_notifier_exposes_its_clock():
+    clock = FakeClock()
+    assert Notifier(None, None, clock).clock is clock  # type: ignore[arg-type]

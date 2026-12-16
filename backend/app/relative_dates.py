@@ -19,10 +19,25 @@ MAX_DURATION = dt.timedelta(hours=72)
 _PREFIX = re.compile(r"^(?:para\s+)?(?:el\s+)?")
 _PART = re.compile(r"(?:^|\s)por la (mañana|manana|tarde|noche)$")
 _NEXT_WEEK = re.compile(r"^(\w+?)(?: de la semana que viene| que viene)$")
+_MONTHS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)  # folded; "setiembre" is also accepted
+_DE_MONTH = re.compile(r"^(\d{1,2}) de (\w+)(?: de (\d{4}))?$")
 _DMY = re.compile(r"^(\d{1,2})/(\d{1,2})(?:/(\d{4}))?$")
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 _UNTIL_CLOCK = re.compile(r"^hasta las? (\d{1,2})(?::(\d{2}))?(?: de la (mañana|manana|tarde|noche))?$")
-_DURATION = re.compile(r"^durante (?:(media) hora|(\d+|un|una|dos|tres) (horas?|minutos?|min))$")
+_DURATION = re.compile(r"^durante (?:(media) hora|(\d{1,4}|un|una|dos|tres) (horas?|minutos?|min))$")
 
 
 @dataclass(frozen=True)
@@ -49,6 +64,19 @@ def _date_or_none(year: int, month: int, day: int) -> dt.date | None:
         return dt.date(year, month, day)
     except ValueError:
         return None
+
+
+def _month_number(name: str) -> int | None:
+    name = "septiembre" if name == "setiembre" else name
+    return _MONTHS.index(name) + 1 if name in _MONTHS else None
+
+
+def _resolve_dmy(today: dt.date, dd: int, mm: int, year: str | None) -> dt.date | None:
+    """``dd/mm[/yyyy]`` or ``d de <mes> [de yyyy]``: without a year, the next occurrence on or after today."""
+    if year:
+        return _date_or_none(int(year), mm, dd)
+    candidates = (_date_or_none(today.year + k, mm, dd) for k in range(5))  # 29/02 skips years
+    return next((c for c in candidates if c is not None and c >= today), None)
 
 
 def parse_day(text: str | None, today: dt.date) -> DayRef:
@@ -81,12 +109,9 @@ def parse_day(text: str | None, today: dt.date) -> DayRef:
         delta = (_WEEKDAYS.index(m.group(1)) - today.weekday()) % 7
         day = today + dt.timedelta(days=delta or 7)
     elif m := _DMY.match(s):
-        dd, mm = int(m.group(1)), int(m.group(2))
-        if m.group(3):
-            day = _date_or_none(int(m.group(3)), mm, dd)
-        else:
-            candidates = (_date_or_none(today.year + k, mm, dd) for k in range(5))  # 29/02 skips years
-            day = next((c for c in candidates if c is not None and c >= today), None)
+        day = _resolve_dmy(today, int(m.group(1)), int(m.group(2)), m.group(3))
+    elif (m := _DE_MONTH.match(s)) and (month := _month_number(m.group(2))):
+        day = _resolve_dmy(today, int(m.group(1)), month, m.group(3))
     elif m := _ISO.match(s):
         day = _date_or_none(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     if day is None:
@@ -147,7 +172,12 @@ def parse_until(text: str, now: dt.datetime) -> dt.datetime:
         if suffix:
             if not 1 <= hour <= 12:
                 raise _until_error(original)
-            hours = [hour] if suffix in ("mañana", "manana") else [hour + 12 if hour < 12 else hour]
+            if suffix in ("mañana", "manana"):
+                hours = [hour]
+            elif suffix == "noche" and hour == 12:
+                hours = [0]  # "las 12 de la noche" is midnight
+            else:
+                hours = [hour + 12 if hour < 12 else hour]
         elif 1 <= hour <= 12:
             hours = [hour % 12, hour % 12 + 12]
         else:

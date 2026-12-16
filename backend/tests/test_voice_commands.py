@@ -103,7 +103,10 @@ def test_parsed_command_fields(reg):
     assert c.pattern == "busca(?:r)? (?P<q>.+)"
     assert c.groups == ("q",)
     assert c.examples == ("busca factura", "buscar contrato")
-    assert cs.folded_examples == (("busca factura", "busca"), ("buscar contrato", "busca"))
+    assert cs.folded_examples == (
+        ("busca factura", "busca", "busca factura"),
+        ("buscar contrato", "busca", "buscar contrato"),
+    )
     assert c.then[0].name == "notify"
 
 

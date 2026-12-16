@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
 
 from fastapi import FastAPI
 
@@ -14,22 +16,45 @@ from app import db
 from app.api.deps import db_slot
 from app.bus import Event
 from app.context.plugin import context_vars
-from app.notifier import Notifier
 from app.rules import templates
 from app.rules.registry import ActionContext, Registry
 from app.rules.runner import execute_action, insert_rule_event, insert_rule_run
 from app.timeutil import MADRID, iso_utc
 from app.voice.commands import TEXT_MAX_CHARS, match_command, suggest
-from app.voice.normalize import normalize
+from app.voice.normalize import Normalized, normalize
 
 if TYPE_CHECKING:
+    from app.notifier import WsHub
     from app.voice.commands import CommandSet
 
 log = logging.getLogger(__name__)
 
 BODY_MAX_BYTES = 3500
 ANSWER_TITLE = "Asistente"
+Via = Literal["api", "event"]
+T = TypeVar("T")
 NO_COMMANDS = "No hay comandos de voz configurados (commands.yml)."
+
+
+class NotifierLike(Protocol):
+    """What ``VoiceNotifier`` needs from the real ``Notifier``."""
+
+    hub: WsHub
+
+    @property
+    def clock(self) -> Callable[[], dt.datetime]: ...
+
+    async def notify(
+        self,
+        title: str,
+        body: str,
+        priority: str = "default",
+        tags: Sequence[str] = (),
+        topic: str | None = None,
+        rule: str | None = None,
+        *,
+        bypass_mode: bool = False,
+    ) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -60,7 +85,7 @@ def _cut(text: str, limit: int = BODY_MAX_BYTES) -> str:
 class VoiceNotifier:
     """Duck-types ``Notifier.notify`` for actions: records every call as an answer."""
 
-    def __init__(self, notifier: Notifier, *, rule: str, forward_to_ntfy: bool):
+    def __init__(self, notifier: NotifierLike, *, rule: str, forward_to_ntfy: bool):
         self._notifier = notifier
         self._rule = rule
         self._forward = forward_to_ntfy
@@ -71,7 +96,7 @@ class VoiceNotifier:
         title: str,
         body: str,
         priority: str = "default",
-        tags=(),
+        tags: Sequence[str] = (),
         topic: str | None = None,
         rule: str | None = None,
         *,
@@ -85,7 +110,7 @@ class VoiceNotifier:
         await self._notifier.hub.broadcast(
             {
                 "type": "notification",
-                "ts": iso_utc(self._notifier._clock()),
+                "ts": iso_utc(self._notifier.clock()),
                 "rule": self._rule,
                 "title": title,
                 "body": body,
@@ -121,7 +146,7 @@ class VoiceDispatcher:
         self._app = app
         self._registry = registry
 
-    async def _write(self, fn, *args):
+    async def _write(self, fn: Callable[..., T], *args: Any) -> T:
         def run():
             with self._app.state.pool.connection() as conn, db.transaction(conn):
                 return fn(conn, *args)
@@ -130,7 +155,7 @@ class VoiceDispatcher:
             return await asyncio.to_thread(run)
 
     async def dispatch(
-        self, text: str, *, device_id: int | None, via: Literal["api", "event"], event: Event | None = None
+        self, text: str, *, device_id: int | None, via: Via, event: Event | None = None
     ) -> VoiceResult:
         state = self._app.state
         commands = state.commands_file.current  # once per call
@@ -147,12 +172,14 @@ class VoiceDispatcher:
         vnotifier = VoiceNotifier(state.notifier, rule=cmd.rule.id, forward_to_ntfy=via == "event")
         voice_info = {"text": text, "via": via, "groups": dict(match.groups)}
         result: dict[str, Any] = {"actions": [], "would_stop": False, "voice": voice_info}
-        event_id = await self._write(insert_rule_event, event, now_utc)
-        run_id = await self._write(
-            lambda c: insert_rule_run(
-                c, rule=cmd.rule.id, event_id=event_id, status="running", ts=now_utc, result=result
+
+        def start(conn):  # one transaction: no orphan event if the run row cannot be written
+            event_id = insert_rule_event(conn, event, now_utc)
+            return insert_rule_run(
+                conn, rule=cmd.rule.id, event_id=event_id, status="running", ts=now_utc, result=result
             )
-        )
+
+        run_id = await self._write(start)
         extras = {"context": context_vars(state.services["context"], now)}
         tctx = templates.build_context(event, cmd.rule, now, extras)
         tctx.update(match.groups)
@@ -162,41 +189,49 @@ class VoiceDispatcher:
             rule=cmd.rule,
             now=now,
             settings=state.settings,
-            notifier=vnotifier,  # type: ignore[arg-type]
+            notifier=vnotifier,  # type: ignore[arg-type]  # duck-types Notifier.notify, see NotifierLike
             http=state.ntfy_http,
             rule_writer=state.rules,
             pool=state.pool,
             db_slot=lambda: db_slot(self._app),
             services=state.services,
         )
-        first_error = None
-        for call in cmd.then:
-            entry = await execute_action(self._registry, call, tctx, actx)
-            result["actions"].append(entry)
-            if entry["status"] == "error" and first_error is None:
-                first_error = f"{call.name}: {entry['error']}"
-        status: Literal["ok", "error"] = "error" if first_error else "ok"
-        answer = vnotifier.answer()
-        if answer is None:
-            body = (
-                "Hecho."
-                if status == "ok"
-                else (f"No he podido completar «{cmd.id}». Detalle en /api/v1/runs.")
+        status: Literal["ok", "error"] = "error"
+        error: str | None = "unexpected error"  # what stays recorded if an exception escapes
+        answer: Answer | None = None
+        try:
+            first_error = None
+            for call in cmd.then:
+                entry = await execute_action(self._registry, call, tctx, actx)
+                result["actions"].append(entry)
+                if entry["status"] == "error" and first_error is None:
+                    first_error = f"{call.name}: {entry['error']}"
+            status = "error" if first_error else "ok"
+            error = first_error
+            answer = vnotifier.answer()
+            if answer is None:
+                body = (
+                    "Hecho."
+                    if status == "ok"
+                    else (f"No he podido completar «{cmd.id}». Detalle en /api/v1/runs.")
+                )
+                answer = Answer(ANSWER_TITLE, body)
+                try:
+                    await vnotifier.notify(answer.title, answer.body)
+                except Exception as exc:
+                    log.warning("voice fallback answer not delivered: %s", exc)
+        finally:  # never leave the run as "running"
+            await self._write(
+                lambda c: c.execute(
+                    "UPDATE rule_runs SET status=?, error=?, result=? WHERE id=?",
+                    (status, error, json.dumps(result, ensure_ascii=False), run_id),
+                )
             )
-            answer = Answer(ANSWER_TITLE, body)
-            try:
-                await vnotifier.notify(answer.title, answer.body)
-            except Exception as exc:
-                log.warning("voice fallback answer not delivered: %s", exc)
-        await self._write(
-            lambda c: c.execute(
-                "UPDATE rule_runs SET status=?, error=?, result=? WHERE id=?",
-                (status, first_error, json.dumps(result, ensure_ascii=False), run_id),
-            )
-        )
         return VoiceResult(True, cmd.id, status, answer, (), run_id)
 
-    async def _no_match(self, commands, n, text, via, event, now_utc) -> VoiceResult:
+    async def _no_match(
+        self, commands: CommandSet, n: Normalized, text: str, via: Via, event: Event, now_utc: dt.datetime
+    ) -> VoiceResult:
         suggestions = await asyncio.to_thread(suggest, commands, n)
         answer = Answer(ANSWER_TITLE, _no_match_body(commands, suggestions))
         vnotifier = VoiceNotifier(self._app.state.notifier, rule="voice:", forward_to_ntfy=via == "event")

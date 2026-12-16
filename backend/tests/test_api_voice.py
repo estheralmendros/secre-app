@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 
 import httpx
@@ -56,6 +57,10 @@ def test_no_match(paired_client, app):
     body = paired_client.post("/api/v1/voice", json={"text": "hola"}).json()
     assert body["matched"] is False and body["command"] is None and body["status"] == "no_match"
     assert body["answer"]["title"] == "Asistente"
+    assert body["suggestions"] == []
+    assert body["answer"]["body"] == "No te he entendido. Prueba, por ejemplo, «hola mundo»."
+    runs = paired_client.get("/api/v1/runs", params={"rule": "voice:"}).json()["runs"]
+    assert [(r["id"], r["status"]) for r in runs] == [(body["run_id"], "no_match")]
 
 
 def test_validation_errors(paired_client):
@@ -91,7 +96,5 @@ def test_event_path_pushes_to_ntfy(paired_client, app):
     r = paired_client.post("/api/v1/events", json={"type": "voice.command", "data": {"text": "hola mundo"}})
     assert r.status_code == 202
     assert _wait(lambda: route.called)
-    import json
-
     sent = json.loads(route.calls.last.request.content)
     assert sent["title"] == "Saludo" and sent["message"] == "Hola mundo"

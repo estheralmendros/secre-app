@@ -15,7 +15,8 @@ from app.context.config import EMPTY_CONTEXT_CONFIG, UNKNOWN_NETWORK, ContextCon
 log = logging.getLogger(__name__)
 
 MAX_NAME_LEN = 64
-_VARS = ("mode", "location", "network")
+_VARS: tuple[Literal["mode", "location", "network"], ...] = ("mode", "location", "network")
+STATE_EVENT_TYPES = frozenset({"context.wifi_connected", "context.geofence_enter", "context.geofence_exit"})
 
 __all__ = [
     "EMPTY_CONTEXT_CONFIG",
@@ -208,4 +209,4 @@ def plan_clear_override(rows: Mapping[str, StateRow], now: dt.datetime) -> list[
 
 def diff(before: ContextSnapshot, after: ContextSnapshot) -> list[ContextChange]:
     old, new = before.as_vars(), after.as_vars()
-    return [ContextChange(k, old[k], new[k]) for k in _VARS if old[k] != new[k]]  # type: ignore[arg-type]
+    return [ContextChange(k, old[k], new[k]) for k in _VARS if old[k] != new[k]]

@@ -122,7 +122,7 @@ def get_context(
     request: Request,
     conn: sqlite3.Connection = Depends(get_conn),
     now: dt.datetime = Depends(get_now),
-    _device: auth.Device = Depends(require_device),
+    _auth: auth.Device = Depends(require_device),
 ):
     return _body(request, conn, now)
 

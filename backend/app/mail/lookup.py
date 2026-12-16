@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -34,14 +33,15 @@ def _line(row: Mapping[str, Any]) -> str:
     return f"{'★ ' if row['level'] == 'vip' else ''}{stamp} · {who} — {subject}"
 
 
-def format_from(quien: str, matches: Sequence[Mapping[str, Any]], now: dt.datetime) -> tuple[str, str]:
+def format_from(quien: str, matches: Sequence[Mapping[str, Any]]) -> tuple[str, str]:
     """(title, body) for the newest ``SHOWN_MAX`` matches (rows come newest first)."""
+    quien = _clip(quien)  # the spoken name has no length cap
     if not matches:
         return "Correo", f"No hay correos de «{quien}» en los últimos {LOOKUP_DAYS} días."
     lines = [_line(r) for r in matches[:SHOWN_MAX]]
     if len(matches) > SHOWN_MAX:
         lines.append(f"+{len(matches) - SHOWN_MAX} más")
     body = "\n".join(lines)
-    if len(body.encode()) > BODY_MAX_BYTES:
+    if len(body.encode()) > BODY_MAX_BYTES:  # safety net: SHOWN_MAX clipped lines stay far below the budget
         body = body.encode()[:BODY_MAX_BYTES].decode(errors="ignore")
     return f"Correos de «{quien}» ({len(matches)})", body

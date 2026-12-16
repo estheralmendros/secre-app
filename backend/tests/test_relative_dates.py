@@ -48,6 +48,17 @@ def d(day, month=12, year=2026):
         ("14/12", DayRef(d(14), None)),
         ("13/12", DayRef(d(13, 12, 2027), None)),
         ("2026-12-18", DayRef(d(18), None)),
+        ("18 de diciembre", DayRef(d(18), None)),
+        ("el 18 de Diciembre", DayRef(d(18), None)),
+        ("18 de diciembre de 2026", DayRef(d(18), None)),
+        ("1 de marzo", DayRef(d(1, 3, 2027), None)),
+        ("el 1 de marzo", DayRef(d(1, 3, 2027), None)),
+        ("14 de diciembre", DayRef(d(14), None)),
+        ("13 de diciembre", DayRef(d(13, 12, 2027), None)),
+        ("5 de enero", DayRef(d(5, 1, 2027), None)),
+        ("1 de septiembre", DayRef(d(1, 9, 2027), None)),
+        ("1 de setiembre", DayRef(d(1, 9, 2027), None)),
+        ("18 de diciembre por la tarde", DayRef(d(18), "tarde")),
         ("mañana por la mañana", DayRef(d(15), "mañana")),
         ("mañana por la tarde", DayRef(d(15), "tarde")),
         ("el jueves por la noche", DayRef(d(17), "noche")),
@@ -59,7 +70,22 @@ def test_parse_day(text, expected):
     assert parse_day(text, MON) == expected
 
 
-@pytest.mark.parametrize("text", ["31/02", "ayer", "el 18", "foo", "el", "32/12", "2026-02-30"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "31/02",
+        "ayer",
+        "el 18",
+        "foo",
+        "el",
+        "32/12",
+        "2026-02-30",
+        "31 de febrero",
+        "1 de foo",
+        "de marzo",
+        "0 de marzo",
+    ],
+)
 def test_parse_day_errors(text):
     with pytest.raises(DateParseError) as exc:
         parse_day(text, MON)
@@ -67,6 +93,17 @@ def test_parse_day_errors(text):
     assert str(exc.value) == (
         f"No entiendo la fecha «{text}». Prueba con «hoy», «mañana», «el jueves» o «18/12»."
     )
+
+
+def test_leap_day_month_name_rollover():
+    assert parse_day("29 de febrero", dt.date(2027, 3, 1)) == DayRef(dt.date(2028, 2, 29), None)
+
+
+def test_month_name_out_of_range_message():
+    day = parse_day("el 1 de marzo", MON).day
+    with pytest.raises(DateParseError) as exc:
+        check_range(day, MON, 28)
+    assert str(exc.value) == "Solo puedo mirar desde hoy hasta el 11/01."
 
 
 def test_leap_day_rollover():
@@ -116,6 +153,8 @@ def madrid(result, y=2026, mo=12, d_=14, h=0, m=0):
         ("hasta las 8 de la mañana", now_at(15), (2026, 12, 15, 8, 0)),
         ("hasta las 8 de la tarde", now_at(15), (2026, 12, 14, 20, 0)),
         ("hasta las 8 de la noche", now_at(21), (2026, 12, 15, 20, 0)),
+        ("hasta las 12 de la noche", now_at(15), (2026, 12, 15, 0, 0)),
+        ("hasta las 12 de la tarde", now_at(10), (2026, 12, 14, 12, 0)),
         ("hasta mañana", now_at(15), (2026, 12, 15, 8, 0)),
         ("Hasta las 8", now_at(15), (2026, 12, 14, 20, 0)),
     ],
@@ -170,6 +209,8 @@ def test_parse_until_dst_autumn_night():
         "durante 73 horas",
         "durante 4321 minutos",
         "durante muchas horas",
+        "durante 99999999999 horas",
+        "durante 99999999999 minutos",
         "durante media minuto",
         "foo",
     ],

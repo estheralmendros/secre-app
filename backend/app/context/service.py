@@ -12,8 +12,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
@@ -37,12 +39,17 @@ class ModePolicy:
     min_priority: str
 
 
+PlanFn = Callable[[Mapping[str, StateRow]], list[Write]]
+DbSlot = Callable[[], AbstractAsyncContextManager[None]]
+
+
 @dataclass(frozen=True)
 class ModeResult:
     snapshot: ContextSnapshot
     changes: tuple[ContextChange, ...]
     until: dt.datetime | None
     capped: bool
+    cleared: bool = False  # clear_override: a manual row was really deleted
 
 
 def _freeze(rows: Mapping[str, StateRow]) -> Mapping[str, StateRow]:
@@ -63,7 +70,11 @@ class ContextService:
         self._clock = clock
         self._rows: Mapping[str, StateRow] = _freeze({})
         self._write_lock = threading.Lock()
-        self._warned: tuple[int, set[str]] = (0, set())
+        self._warned: tuple[ContextConfig | None, set[str]] = (
+            None,
+            set(),
+        )  # holds the config: `is`, not id()
+        self._warn_lock = threading.Lock()
 
     # --- reads: no I/O, no lock ------------------------------------------------------------------
 
@@ -85,29 +96,27 @@ class ContextService:
         """One warning per config load and unknown mode id (the config object is replaced on each load)."""
         if mode is None or mode in config.modes:
             return
-        marker, seen = self._warned
-        if marker != id(config):
-            seen = set()
-            self._warned = (id(config), seen)
-        if mode not in seen:
+        with self._warn_lock:  # called from the loop and from worker threads
+            marker, seen = self._warned
+            if marker is not config:
+                seen = set()
+                self._warned = (config, seen)
+            if mode in seen:
+                return
             seen.add(mode)
-            log.warning("context mode %r is not in context.yml; it suppresses nothing", mode)
+        log.warning("context mode %r is not in context.yml; it suppresses nothing", mode)
 
     # --- writes: worker threads only ---------------------------------------------------------------
 
-    def load(self, conn=None) -> None:
-        """Rows -> cache. Startup passes a dedicated connection (it must not wait for a free pooled one)."""
+    def load(self, conn: sqlite3.Connection) -> None:
+        """Rows -> cache, on the caller's connection (startup uses a dedicated one, never a pooled wait)."""
         with self._write_lock:
-            if conn is not None:
-                self._rows = _freeze(store.load_rows(conn))
-                return
-            with self._pool().connection() as pooled:
-                self._rows = _freeze(store.load_rows(pooled))
+            self._rows = _freeze(store.load_rows(conn))
 
     def apply_sync(
         self,
-        conn,
-        plan: Callable[[Mapping[str, StateRow]], list[Write]],
+        conn: sqlite3.Connection,
+        plan: PlanFn,
         now: dt.datetime,
         *,
         device_id: int | None,
@@ -132,7 +141,9 @@ class ContextService:
             self._rows = fresh
             return state.diff(before, state.effective(fresh, config, now))
 
-    def publish_changes(self, changes, source: Source, origin: str, *, threadsafe: bool) -> None:
+    def publish_changes(
+        self, changes: Sequence[ContextChange], source: Source, origin: str, *, threadsafe: bool
+    ) -> None:
         publish = self._bus.publish_threadsafe if threadsafe else self._bus.publish
         for c in changes:
             data: dict[str, Any] = {
@@ -149,16 +160,26 @@ class ContextService:
 
     # --- async helpers (event loop) ----------------------------------------------------------------
 
-    async def _apply(self, plan, now, *, device_id, origin, source: Source, db_slot) -> list[ContextChange]:
-        async with db_slot():
+    async def _apply(
+        self,
+        plan: PlanFn,
+        now: dt.datetime,
+        *,
+        device_id: int | None,
+        origin: str,
+        source: Source,
+        db_slot: DbSlot,
+    ) -> list[ContextChange]:
+        def work() -> list[ContextChange]:  # the pool borrow and release block: keep them off the loop
             with self._pool().connection() as conn:
-                changes = await asyncio.to_thread(
-                    self.apply_sync, conn, plan, now, device_id=device_id, origin=origin, source=source
-                )
+                return self.apply_sync(conn, plan, now, device_id=device_id, origin=origin, source=source)
+
+        async with db_slot():
+            changes = await asyncio.to_thread(work)
         self.publish_changes(changes, source, origin, threadsafe=False)
         return changes
 
-    async def apply_event(self, event: Event, db_slot) -> list[ContextChange]:
+    async def apply_event(self, event: Event, db_slot: DbSlot) -> list[ContextChange]:
         now = self._clock()
         config = self._config.current
         return await self._apply(
@@ -178,13 +199,13 @@ class ContextService:
         until: dt.datetime | None,
         origin: str,
         device_id: int | None,
-        db_slot,
+        db_slot: DbSlot,
     ) -> ModeResult:
         now = self._clock()
         config = self._config.current
         result: dict[str, Any] = {"until": None, "capped": False}
 
-        def plan(rows):
+        def plan(rows: Mapping[str, StateRow]) -> list[Write]:
             if not manual:
                 return state.plan_auto_mode(mode, config, rows, now)
             writes, result["until"], result["capped"] = state.plan_manual_mode(mode, until, config, now)
@@ -200,14 +221,22 @@ class ContextService:
         )
         return ModeResult(self.snapshot(now), tuple(changes), result["until"], result["capped"])
 
-    async def clear_override(self, *, origin: str, device_id: int | None, db_slot) -> ModeResult:
+    async def clear_override(self, *, origin: str, device_id: int | None, db_slot: DbSlot) -> ModeResult:
         now = self._clock()
+        cleared = False
+
+        def plan(rows: Mapping[str, StateRow]) -> list[Write]:
+            nonlocal cleared  # decided under the writer lock: concurrent clears can't both report a row
+            writes = state.plan_clear_override(rows, now)
+            cleared = bool(writes)
+            return writes
+
         changes = await self._apply(
-            lambda rows: state.plan_clear_override(rows, now),
+            plan,
             now,
             device_id=device_id,
             origin=origin,
             source="manual",
             db_slot=db_slot,
         )
-        return ModeResult(self.snapshot(now), tuple(changes), None, False)
+        return ModeResult(self.snapshot(now), tuple(changes), None, False, cleared)

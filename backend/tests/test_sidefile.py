@@ -105,6 +105,19 @@ def test_unexpected_exception_and_bad_utf8_keep_value(paths, caplog):
     assert sf.current == ["seed"] and "UTF-8" in sf.status.error
 
 
+def test_unreadable_file_is_reported_and_keeps_value(paths, monkeypatch):
+    path, ex = paths
+    sf = make(path, ex)
+    sf.start()
+
+    def boom(self):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(type(path), "read_bytes", boom)
+    assert sf.reload() is False
+    assert sf.current == ["seed"] and sf.status.present and sf.status.error == "cannot read file"
+
+
 def test_unchanged_file_is_not_a_change(paths):
     path, ex = paths
     sf = make(path, ex)

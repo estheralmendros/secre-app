@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import threading
 
 import httpx
@@ -15,7 +16,6 @@ from app.main import create_app
 from app.rules.actions import ActionError
 from app.rules.registry import default_registry
 from app.voice import dispatcher as vd
-from app.voice.commands import parse_commands
 from app.voice.dispatcher import Answer, VoiceNotifier
 from tests.rules_runtime import EVENT_TS
 
@@ -117,8 +117,6 @@ def test_api_path_answers_without_ntfy_and_broadcasts_voice(vapp, conn):
     assert msg["voice"] is True and msg["suppressed"] is False and msg["rule"] == "voice:di"
     (run,) = rows(conn)
     assert run["rule"] == "voice:di" and run["status"] == "ok"
-    import json
-
     res = json.loads(run["result"])
     assert res["voice"] == {"text": "Di  Hola Mundo", "via": "api", "groups": {"algo": "Hola Mundo"}}
     assert res["would_stop"] is False and res["actions"][0]["status"] == "ok"
@@ -159,7 +157,8 @@ def test_no_match_records_voice_rule_with_suggestions(vapp, conn):
 def test_no_match_without_suggestions_gives_examples_and_without_commands_says_so(vapp):
     r = dispatch(vapp, "zzzzzzzzzz qqqqqqqqq")
     assert r.answer.body == "No te he entendido. Prueba, por ejemplo, «di hola» o «dos»."
-    vapp.state.commands_file._value = type(vapp.state.commands_file.current)((), ())
+    (vapp.state.settings.rules_dir / "commands.yml").unlink()
+    vapp.state.commands_file.reload()
     r = dispatch(vapp, "zzz")
     assert r.answer.body == "No hay comandos de voz configurados (commands.yml)."
 
@@ -202,20 +201,21 @@ def test_matching_runs_in_a_worker_thread(vapp, monkeypatch):
 
 def test_commands_are_read_once_per_call(vapp, monkeypatch):
     old = vapp.state.commands_file.current
-    new = parse_commands(
-        'commands:\n  - id: otro\n    pattern: "di (?P<algo>.+)"\n    examples: ["di hola"]\n'
-        "    then:\n      - t.mark: {}\n",
-        vapp.state.registry,
-    )
     real = vd.match_command
 
     def swap(commands, n, **k):
-        vapp.state.commands_file._value = new  # a reload during the dispatch
+        (vapp.state.settings.rules_dir / "commands.yml").write_text(
+            'commands:\n  - id: otro\n    pattern: "di (?P<algo>.+)"\n    examples: ["di hola"]\n'
+            "    then:\n      - t.mark: {}\n",
+            encoding="utf-8",
+        )
+        vapp.state.commands_file.reload()  # a reload during the dispatch
         return real(commands, n, **k)
 
     monkeypatch.setattr(vd, "match_command", swap)
     assert dispatch(vapp, "di hola").command == "di"
-    assert old is not new
+    assert vapp.state.commands_file.current is not old
+    assert dispatch(vapp, "di hola").command == "otro"
 
 
 def test_invalid_event_data_records_nothing(vapp, conn, caplog):
@@ -231,4 +231,28 @@ def test_answer_is_cut_at_a_line_boundary():
     out = n.answer()
     assert len(out.body.encode()) <= vd.BODY_MAX_BYTES
     assert out.body.endswith("é" * 100)
-    assert n.answer() is not None and VoiceNotifier(None, rule="r", forward_to_ntfy=False).answer() is None  # type: ignore[arg-type]
+
+
+def test_answer_is_none_without_captured_notifications():
+    assert VoiceNotifier(None, rule="r", forward_to_ntfy=False).answer() is None  # type: ignore[arg-type]
+
+
+def test_an_exception_in_the_action_loop_does_not_leave_the_run_running(vapp, conn, monkeypatch):
+    async def boom(*a, **k):
+        raise RuntimeError("kaput")
+
+    monkeypatch.setattr(vd, "execute_action", boom)
+    with pytest.raises(RuntimeError):
+        dispatch(vapp, "di hola")
+    (run,) = rows(conn)
+    assert run["status"] == "error" and run["error"] == "unexpected error"
+
+
+def test_event_and_run_rows_are_written_in_one_transaction(vapp, conn, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("no run row")
+
+    monkeypatch.setattr(vd, "insert_rule_run", boom)
+    with pytest.raises(RuntimeError):
+        dispatch(vapp, "di hola")
+    assert conn.execute("SELECT COUNT(*) FROM rule_events").fetchone()[0] == 0

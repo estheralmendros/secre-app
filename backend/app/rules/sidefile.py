@@ -97,6 +97,9 @@ class SideFile(Generic[T]):
             raw = None
         except OSError:
             log.warning("cannot read %s", self.path.name, exc_info=True)
+            self._status = SideFileStatus(
+                self.path.name, True, "cannot read file", None, self._status.loaded_at
+            )
             return False
         if raw == self._raw:
             return False

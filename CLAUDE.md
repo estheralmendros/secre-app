@@ -100,7 +100,8 @@ One file `<rules_dir>/<id>.yml` per rule: `id` (= file stem), `description`, `en
 (-1000..1000), `stop`, `when` (trigger: an event type, or `schedule: {cron, timezone}`), optional `if` tree
 (`all` / `any` / `not` with `in_list`, `matches`, time/day keys), `then` (non-empty list of single-key actions:
 `notify`, `webhook`, `rule.enable`, `rule.disable`, plus registered ones). Strings are sandboxed Jinja. Unknown keys
-invalidate a rule; the loader keeps the last valid version, reloads live. Examples: `rules.example/`.
+invalidate a rule; the loader reloads live and an invalid file is reported (`invalid` in `GET /api/v1/rules`) and
+drops that rule until fixed, never affecting the others (keep-last-valid is only for the side files `context.yml`/`commands.yml`). Examples: `rules.example/`.
 
 ## Hard rules (never violate)
 

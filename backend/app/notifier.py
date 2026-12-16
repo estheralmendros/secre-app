@@ -183,6 +183,10 @@ class Notifier:
         self._clock = clock
         self.mode_policy = mode_policy
 
+    @property
+    def clock(self) -> Callable[[], dt.datetime]:
+        return self._clock
+
     def _active_policy(self) -> ModePolicy | None:
         if self.mode_policy is None:
             return None

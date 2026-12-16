@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import logging
 import sqlite3
+import threading
 import time
 
 import httpx
@@ -16,7 +17,7 @@ import respx
 
 from app.api.deps import db_slot
 from app.bus import Event
-from app.mail import store
+from app.mail import lookup, store
 from app.mail.accounts import load_accounts
 from app.mail.service import EmailService, EmailTimings
 from app.main import create_app
@@ -676,6 +677,22 @@ def test_email_from_more_than_five_and_nothing(settings, clock, tmp_path, conn):
     assert action(runs(conn)[1])["detail"] == {"matches": 0, "shown": 0}
     body = json.loads(route.calls[1].request.content)
     assert (body["title"], body["message"]) == ("Correo", "No hay correos de «zzz» en los últimos 14 días.")
+
+
+@respx.mock
+def test_email_from_matches_off_the_event_loop_thread(settings, clock, tmp_path, conn, monkeypatch):
+    respx.post(NTFY).mock(return_value=httpx.Response(200, json={"id": "a"}))
+    add_row(conn, FakeImapServer(), from_name="Ana", received_at=iso_utc(clock()))
+    seen = []
+    real = lookup.match_sender
+
+    def spy(rows, needle):
+        seen.append(threading.current_thread())
+        return real(rows, needle)
+
+    monkeypatch.setattr(lookup, "match_sender", spy)
+    handle(from_app(settings, clock, tmp_path), from_event())
+    assert len(seen) == 1 and seen[0] is not threading.main_thread()
 
 
 @respx.mock

@@ -14,6 +14,7 @@ from fastapi import FastAPI
 
 from app.api.deps import db_slot
 from app.bus import Event
+from app.context.state import STATE_EVENT_TYPES
 from app.rules.loader import RuleSet
 
 log = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ def make_event_handler(app: FastAPI) -> Callable[[Event], Awaitable[None]]:
     ``context.changed`` events that ``apply_event`` publishes queue behind the current event."""
 
     async def handle_event(event: Event) -> None:
-        if event.type.startswith("context.") and event.type != "context.changed":
+        if event.type in STATE_EVENT_TYPES:
             try:
                 await app.state.services["context"].apply_event(event, lambda: db_slot(app))
             except Exception:

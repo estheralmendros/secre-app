@@ -185,6 +185,8 @@ env var or unit setting.
    (seeded, owner `assistant`, included in the backup with `rules/`). Edit
    `sudo -u assistant nano /var/lib/assistant/rules/context.yml`: real SSIDs, places and modes. Check
    `GET /api/v1/context` (`config.error` must be null) and `GET /api/v1/voice/commands`.
+   A side file deleted while the service runs is not seeded again until the next restart, and its feature
+   stays off (empty) in the meantime.
 2. **Example rules** (the rules dir is not seeded again): copy the `contexto-*.yml` you want, e.g.
    `sudo install -o assistant -g assistant -m 600 /opt/assistant/rules.example/contexto-*.yml
    /var/lib/assistant/rules/`. Watch `GET /api/v1/runs?rule=contexto-noche`, then set `dry_run: false`.

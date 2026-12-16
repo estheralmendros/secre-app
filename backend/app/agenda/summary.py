@@ -140,7 +140,7 @@ def format_free_slots(
 
 def _starts_in(minutes: int) -> str:
     if minutes < 60:
-        return f"{max(minutes, 0)} min"
+        return f"{minutes} min"
     return f"{minutes // 60} h {minutes % 60} min"
 
 
@@ -158,5 +158,5 @@ def format_next(item: DayItem | None, related: Sequence[EmailCandidate], now: dt
     lines = [_cut(when), f"Empieza en {_starts_in(minutes)}"]
     if related:
         lines.append("Correos relacionados:")
-        lines.extend(_cut(f"{r.from_name or r.from_addr} — {r.subject}") for r in related)
+        lines.extend(_cut(f"{r.from_name or r.from_addr} — {r.subject or '(sin asunto)'}") for r in related)
     return title, _fit(lines)

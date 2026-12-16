@@ -248,9 +248,9 @@ async def from_execute(params: Mapping[str, Any], ctx: ActionContext) -> Mapping
         )
         raise ActionError("empty sender")
     since = ctx.now - dt.timedelta(days=lookup.LOOKUP_DAYS)
-    rows = await _db(ctx, lambda conn: store.recent_for_lookup(conn, since))
-    matches = lookup.match_sender(rows, needle)
-    title, body = lookup.format_from(quien, matches, ctx.now)
+    # matching folds up to 2000 rows: keep it in the worker thread, off the event loop
+    matches = await _db(ctx, lambda conn: lookup.match_sender(store.recent_for_lookup(conn, since), needle))
+    title, body = lookup.format_from(quien, matches)
     await ctx.notifier.notify(title, body, "default", ["incoming_envelope"], None, rule=ctx.rule.id)
     return {"matches": len(matches), "shown": min(len(matches), lookup.SHOWN_MAX)}
 

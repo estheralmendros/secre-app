@@ -78,7 +78,8 @@ def bus():
 @pytest.fixture
 def svc(pool, bus, clock):
     s = ContextService(lambda: pool, SimpleNamespace(current=CONFIG), bus, clock)
-    s.load()
+    with pool.connection() as conn:
+        s.load(conn)
     return s
 
 
@@ -191,12 +192,12 @@ def test_context_error_leaves_cache_and_table_unchanged(svc, pool):
 
 
 def test_failed_transaction_keeps_old_mapping(svc, pool):
-    before = svc._rows
+    before = svc.snapshot(NOW)
     with pool.connection() as conn, pytest.raises(sqlite3.IntegrityError):
         svc.apply_sync(
             conn, lambda rows: [Write("bogus", "x", None)], NOW, device_id=None, origin="api", source="auto"
         )
-    assert svc._rows is before and db_rows(pool) == {}
+    assert svc.snapshot(NOW) == before and db_rows(pool) == {}
 
 
 def test_snapshot_does_not_wait_for_the_writer_lock(svc):
@@ -251,14 +252,16 @@ def test_unknown_mode_warns_once_per_config_load(svc, pool, caplog):
 def test_load_after_restart_on_same_db(settings, clock):
     app1 = create_app(settings, clock=clock)
     s1 = app1.state.services["context"]
-    s1.load()
+    with app1.state.pool.connection() as conn:
+        s1.load(conn)
     apply_event_sync(s1, app1.state.pool, wifi())
     app1.state.pool.close()
 
     app2 = create_app(settings, clock=clock)
     s2 = app2.state.services["context"]
     assert s2.snapshot(NOW).as_vars()["network"] is None  # before load()
-    s2.load()
+    with app2.state.pool.connection() as conn:
+        s2.load(conn)
     assert s2.snapshot(NOW).as_vars() == {"mode": None, "location": "casa", "network": "casa"}
     app2.state.pool.close()
 
@@ -299,7 +302,9 @@ def test_manual_override_and_auto_during_override(svc, bus):
     res = run(svc.clear_override(origin="api", device_id=None, db_slot=slot))
     assert [(c.old, c.new) for c in res.changes] == [("no-molestar", "casa")]
     assert bus.events[-1].data["source"] == "manual" and len(bus.events) == n + 1
+    assert res.cleared is True
     res = run(svc.clear_override(origin="api", device_id=None, db_slot=slot))
+    assert res.cleared is False
     assert res.changes == () and len(bus.events) == n + 1
 
 

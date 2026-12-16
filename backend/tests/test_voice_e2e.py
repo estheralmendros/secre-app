@@ -85,7 +85,9 @@ def test_shipped_commands_answer_over_the_voice_endpoint(settings, tmp_path):
                 state = c.get("/api/v1/context").json()
                 assert state["mode"]["value"] == "no-molestar"
                 assert state["mode"]["override"]["value"] == "no-molestar"
-                assert state["mode"]["override"]["until"] == "2026-12-14T19:00:00Z"  # capped to 12 h
+                assert (
+                    state["mode"]["override"]["until"] == "2026-12-14T19:00:00Z"
+                )  # 20:00 Madrid: the next "8" is 8 pm, 9 h 20 min ahead (not capped)
 
                 body = say(c, "modo automático")
                 assert body["command"] == "modo-automatico" and body["status"] == "ok"

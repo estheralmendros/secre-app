@@ -200,3 +200,9 @@ def test_format_next_none_and_cut_lines():
     item = timed("T" * 200, at(9, 30), at(10))
     title, _ = sm.format_next(item, [cand("A" * 200, "a@x", "s")], at(9))
     assert len(title) <= sm.LINE_MAX_CHARS
+
+
+def test_format_next_empty_subject_uses_the_fallback():
+    item = timed("Daily", at(9, 30), at(10))
+    _, body = sm.format_next(item, [cand("Ana", "a@x.com", "")], at(9))
+    assert body.endswith("Ana — (sin asunto)")
