@@ -17,6 +17,15 @@ import es.secre.ui.pairing.PairingScreen
 import es.secre.ui.pairing.PairingViewModel
 import es.secre.ui.pairing.UnpairedScreen
 import es.secre.ui.pairing.UnpairedUiState
+import es.secre.ui.inbox.InboxActions
+import es.secre.ui.inbox.InboxScreen
+import es.secre.ui.rules.RulesActions
+import es.secre.ui.rules.RulesScreen
+import es.secre.ui.search.SearchActions
+import es.secre.ui.search.SearchScreen
+import es.secre.ui.today.RelatedMailScreen
+import es.secre.ui.today.TodayActions
+import es.secre.ui.today.TodayScreen
 
 /** All destinations; slices 3+ replace the placeholder bodies one by one. */
 @Composable
@@ -28,17 +37,48 @@ fun SecreNavHost(navController: NavHostController, start: Any, graph: AppGraph) 
     NavHost(navController, startDestination = start) {
         // Tabs
         composable<Today> {
-            TodayPlaceholder(onSettings = { navController.navigate(Settings) })
+            TodayScreen(
+                graph,
+                TodayActions(
+                    onSettings = { navController.navigate(Settings) },
+                    onMode = { navController.navigate(Mode) { launchSingleTop = true } },
+                    onAllVip = { navController.openInbox("vip") },
+                    onEmail = { navController.navigate(EmailDetail(it)) },
+                    onRelated = { navController.navigate(RelatedMail) },
+                ),
+            )
         }
-        composable<Inbox> { PlaceholderScreen(R.string.screen_inbox, tab = TabKey.INBOX) }
-        composable<Search> { PlaceholderScreen(R.string.screen_search, tab = TabKey.SEARCH) }
-        composable<Rules> { PlaceholderScreen(R.string.screen_rules, tab = TabKey.RULES) }
+        composable<Inbox> { entry ->
+            InboxScreen(
+                graph,
+                entry.toRoute<Inbox>().level,
+                InboxActions(
+                    onEmail = { navController.navigate(EmailDetail(it)) },
+                    onLists = { navController.navigate(Lists()) },
+                    onPatterns = { navController.navigate(Lists(tab = LISTS_TAB_PATTERNS)) },
+                ),
+            )
+        }
+        composable<Search> { SearchScreen(graph, SearchActions(onEmail = { navController.navigate(EmailDetail(it)) })) }
+        composable<Rules> {
+            RulesScreen(
+                graph,
+                RulesActions(
+                    onNew = { navController.navigate(RuleEditor()) },
+                    onEdit = { navController.navigate(RuleEditor(id = it)) },
+                    onInvalid = { navController.navigate(RuleEditor(invalidFile = it)) },
+                    onHistory = { navController.navigate(RunHistory()) },
+                ),
+            )
+        }
 
         // Secondary screens
         composable<Settings> { PlaceholderScreen(R.string.screen_settings, onBack = back) }
         composable<Lists> { PlaceholderScreen(R.string.screen_lists, onBack = back) }
         composable<EmailDetail> { PlaceholderScreen(R.string.screen_email, onBack = back) }
-        composable<RelatedMail> { PlaceholderScreen(R.string.screen_related_mail, onBack = back) }
+        composable<RelatedMail> {
+            RelatedMailScreen(graph, onBack = back, onEmail = { navController.navigate(EmailDetail(it)) })
+        }
         composable<RuleEditor> { PlaceholderScreen(R.string.screen_rule_editor, onBack = back) }
         composable<RunHistory> { PlaceholderScreen(R.string.screen_run_history, onBack = back) }
 

@@ -3,6 +3,7 @@ package es.secre.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,17 +20,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import es.secre.ui.theme.LocalSecreColors
 import es.secre.ui.theme.SecreDimens
 import es.secre.ui.theme.SecreShapes
 import es.secre.ui.theme.SecreType
 
-/** "Proxima reunion" card: lilac, grows with its content. */
+/** "Proxima reunion" card: lilac, grows with its content; one semantic unit, opens [onClick] when given (the button stays its own target). */
 @Composable
 fun HeroCard(
     label: String,
@@ -38,6 +44,8 @@ fun HeroCard(
     detail: String? = null,
     buttonText: String? = null,
     onButton: () -> Unit = {},
+    onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
 ) {
     val colors = LocalSecreColors.current
     Column(
@@ -45,6 +53,10 @@ fun HeroCard(
             .fillMaxWidth()
             .clip(SecreShapes.heroCard)
             .background(colors.lilac)
+            .then(
+                if (onClick != null) Modifier.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
+                else Modifier.semantics(mergeDescendants = true) {},
+            )
             .padding(SecreDimens.heroPadding),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -121,11 +133,18 @@ fun AvatarTile(
 }
 
 /** One extra line of a [ListCard]; [secondary] uses the muted colour. */
-data class CardLine(val text: String, val secondary: Boolean = false, val weight: FontWeight = FontWeight.Normal)
+data class CardLine(
+    val text: String,
+    val secondary: Boolean = false,
+    val weight: FontWeight = FontWeight.Normal,
+    val maxLines: Int = 1,
+)
 
 /**
- * Mail / search-result / rule card. One merged semantics node; [menu] (e.g. a DropdownMenu) is composed
- * inside the card so it anchors to it.
+ * Mail / search-result / rule card. One merged semantics node; [menu] (e.g. a DropdownMenu or a trailing
+ * button) is composed inside the card's box, outside the merged node, so it anchors to it. [description]
+ * replaces the merged text for TalkBack, [customActions] are its custom accessibility actions and
+ * [endInset] reserves room at the end for a [menu] button; [extra] sits under the lines (e.g. a Badge).
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -140,6 +159,10 @@ fun ListCard(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     menu: (@Composable () -> Unit)? = null,
+    description: String? = null,
+    customActions: List<CustomAccessibilityAction> = emptyList(),
+    endInset: Dp = 0.dp,
+    extra: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalSecreColors.current
     val click = if (onClick != null || onLongClick != null) {
@@ -149,7 +172,21 @@ fun ListCard(
     }
     Box(modifier.fillMaxWidth().clip(SecreShapes.listCard).background(colors.surface)) {
         Row(
-            Modifier.fillMaxWidth().then(click).semantics(mergeDescendants = true) {}.padding(SecreDimens.listCardPadding),
+            Modifier
+                .fillMaxWidth()
+                .then(click)
+                .then(
+                    if (description != null || customActions.isNotEmpty()) {
+                        Modifier.clearAndSetSemantics {
+                            if (description != null) contentDescription = description
+                            if (customActions.isNotEmpty()) this.customActions = customActions
+                        }
+                    } else {
+                        Modifier.semantics(mergeDescendants = true) {}
+                    },
+                )
+                .padding(start = SecreDimens.listCardPadding, top = SecreDimens.listCardPadding, bottom = SecreDimens.listCardPadding)
+                .padding(end = SecreDimens.listCardPadding + endInset),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             tile()
@@ -171,10 +208,11 @@ fun ListCard(
                         style = (if (it.secondary) SecreType.meta.copy(fontSize = SecreType.caption.fontSize) else SecreType.bodySmall)
                             .copy(fontWeight = it.weight),
                         color = if (it.secondary) colors.onSurfaceVariant else colors.onSurface,
-                        maxLines = 1,
+                        maxLines = it.maxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                extra?.let { Box(Modifier.padding(top = 4.dp)) { it() } }
                 if (chips.isNotEmpty()) {
                     FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         chips.forEach { Chip(it) }

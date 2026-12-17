@@ -15,11 +15,15 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class Lists(val tab: String? = null)
 
+/** `Lists.tab` value that opens the Patrones tab (prd4 reads it). */
+const val LISTS_TAB_PATTERNS = "patterns"
+
 @Serializable data class EmailDetail(val id: Long)
 
 @Serializable data object RelatedMail
 
-@Serializable data class RuleEditor(val id: String? = null)
+/** Rule editor: `id` null = new rule, `invalidFile` = an unloadable `<file>.yml` to fix (prd4). */
+@Serializable data class RuleEditor(val id: String? = null, val invalidFile: String? = null)
 
 @Serializable data class RunHistory(val rule: String? = null)
 

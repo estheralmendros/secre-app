@@ -96,6 +96,9 @@ class AppGraph(
 
     val refresh = RefreshCoordinator(scope, now)
 
+    /** `related` of the last `calendar/next` (Hoy writes it, "Correos relacionados" reads it). */
+    val relatedMemory = es.secre.ui.today.RelatedMemory()
+
     private val monitor = ConnectionMonitor(clock)
     private val probe = HealthProbe(http) { tokenStore.paired.value?.serverUrl?.toHttpUrlOrNull() }
     val connection = ConnectionDriver(

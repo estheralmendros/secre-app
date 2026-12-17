@@ -71,4 +71,84 @@
     <string name="unpaired_message">Este teléfono ya no está emparejado con la Pi.</string>
     <string name="unpaired_revoked">Has revocado este teléfono desde la Pi o desde otro dispositivo.</string>
     <string name="unpaired_repair">Emparejar de nuevo</string>
+    <!-- Shared load states -->
+    <string name="load_retry">Reintentar</string>
+    <string name="load_error_no_network">Sin conexión. Activa Tailscale y vuelve a intentarlo.</string>
+    <string name="load_error_unreachable">La Pi no responde. Inténtalo de nuevo en un momento.</string>
+    <string name="load_error_unexpected">Algo ha ido mal al cargar. Inténtalo de nuevo.</string>
+    <string name="open_link_failed">No tengo ninguna app para abrir esto.</string>
+
+    <!-- Hoy -->
+    <string name="today_loading">Preparando tu día…</string>
+    <string name="today_mode_auto">Modo %1$s · auto</string>
+    <string name="today_mode_manual_until">Modo %1$s · hasta las %2$s</string>
+    <string name="today_mode_manual">Modo %1$s · manual</string>
+    <string name="today_mode_none">Sin modo</string>
+    <string name="today_mode_change">Cambiar modo</string>
+    <string name="today_hero_label">Próxima reunión · %1$s</string>
+    <string name="today_hero_open">Abrir en el calendario</string>
+    <plurals name="today_related_button">
+        <item quantity="one">Ver %1$d correo relacionado</item>
+        <item quantity="other">Ver %1$d correos relacionados</item>
+    </plurals>
+    <string name="today_free_label">Hueco libre</string>
+    <string name="today_free_none">Sin huecos hoy</string>
+    <string name="today_event_label">Evento</string>
+    <string name="today_event_none">Nada más hoy</string>
+    <string name="today_vip_title">Correos VIP</string>
+    <string name="today_vip_all">Ver todos</string>
+    <string name="today_vip_empty">No hay correos VIP en las últimas 24 horas.</string>
+
+    <!-- Correos relacionados -->
+    <string name="related_empty">No hay correos relacionados con esta reunión.</string>
+
+    <!-- Bandeja -->
+    <string name="inbox_lists_action">Listas</string>
+    <string name="inbox_noise_bubble">Esto es lo que he clasificado como ruido. Nunca borro nada.</string>
+    <string name="inbox_loading">Cargando correos…</string>
+    <string name="inbox_loading_more">Cargando más correos…</string>
+    <string name="inbox_empty_vip">No tienes correos VIP.</string>
+    <string name="inbox_empty_normal">No hay correos normales.</string>
+    <string name="inbox_empty_noise">No hay nada clasificado como ruido.</string>
+    <string name="inbox_no_subject">(sin asunto)</string>
+    <string name="inbox_more_actions">Más acciones</string>
+    <string name="inbox_done">Hecho. Solo afecta al correo que llegue a partir de ahora.</string>
+    <string name="inbox_undo">Deshacer</string>
+    <string name="inbox_undone">Deshecho.</string>
+    <string name="qa_vip_add">Marcar como VIP</string>
+    <string name="qa_vip_remove">Quitar de VIP</string>
+    <string name="qa_mute_address">Silenciar remitente</string>
+    <string name="qa_mute_domain">Silenciar todo el dominio @%1$s</string>
+    <string name="qa_unmute">Dejar de silenciar</string>
+    <string name="qa_unmuted_gone">Ya no está silenciado; los correos nuevos se clasificarán con normalidad.</string>
+    <string name="qa_pattern">Lo clasificó un patrón</string>
+    <string name="qa_loading">Cargando…</string>
+    <string name="qa_nothing">No hay acciones disponibles para este correo.</string>
+    <string name="qa_confirm_text">Mucha gente usa @%1$s. Si lo silencias, todo el correo que te llegue desde @%1$s irá a Ruido. ¿Lo silencio igualmente?</string>
+    <string name="qa_confirm_ok">Silenciar dominio</string>
+    <string name="qa_confirm_cancel">Cancelar</string>
+    <string name="search_placeholder">Busca en documentos, correos y eventos</string>
+    <string name="search_hint_bubble">Escribe al menos dos letras. Busco en tus documentos, correos y eventos.</string>
+    <string name="search_chip_all">Todo</string>
+    <string name="search_chip_docs">Documentos</string>
+    <string name="search_chip_mails">Correos</string>
+    <string name="search_chip_events">Eventos</string>
+    <string name="search_empty">No he encontrado nada para «%1$s».</string>
+    <string name="search_disabled">La búsqueda no está activada en la Pi.</string>
+    <string name="search_loading">Buscando…</string>
+    <string name="search_loading_more">Cargando más resultados…</string>
+    <string name="search_doc_gone">Ese documento ya no está en el índice.</string>
+    <string name="search_no_speech">No te he oído. Toca el micrófono para repetir.</string>
+    <string name="search_dictation_unavailable">El dictado sin conexión no está disponible en este teléfono. Escribe la búsqueda.</string>
+    <string name="search_dictation_failed">No he podido dictar. Inténtalo de nuevo o escribe la búsqueda.</string>
+    <string name="search_mic_denied">Necesito el micrófono para dictar. El audio no sale del teléfono.</string>
+    <string name="search_hit_description">%1$s. %2$s. %3$s</string>
+    <string name="rules_new">Nueva</string>
+    <string name="rules_loading">Cargando reglas…</string>
+    <string name="rules_empty">Todavía no hay reglas. Toca «Nueva» para crear la primera.</string>
+    <string name="rules_invalid_caption">Con errores</string>
+    <string name="rules_badge_dry_run">En prueba</string>
+    <string name="rules_why_title">Por qué pasó esto</string>
+    <string name="rules_why_history">Historial</string>
+    <string name="rules_why_empty">Aún no he hecho nada que contarte.</string>
 </resources>
