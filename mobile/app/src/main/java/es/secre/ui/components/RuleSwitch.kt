@@ -28,9 +28,17 @@ import es.secre.ui.theme.SecreDimens
  * "Activar <title>" / "Desactivar <title>" with `Role.Switch` and its on/off state.
  */
 @Composable
-fun RuleSwitch(checked: Boolean, onToggle: (Boolean) -> Unit, title: String, modifier: Modifier = Modifier) {
+fun RuleSwitch(
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    title: String,
+    modifier: Modifier = Modifier,
+    /** Replaces the "Activar <title>" announcement (used by plain switches such as the history filter). */
+    description: String? = null,
+) {
     val colors = LocalSecreColors.current
-    val label = stringResource(if (checked) R.string.rule_switch_disable else R.string.rule_switch_enable, title)
+    val ruleLabel = stringResource(if (checked) R.string.rule_switch_disable else R.string.rule_switch_enable, title)
+    val label = description ?: ruleLabel
     val thumb = if (checked) SecreDimens.switchThumbOn else SecreDimens.switchThumbOff
     val thumbX by animateDpAsState(
         if (checked) SecreDimens.switchWidth - SecreDimens.switchThumbOn - 4.dp else 8.dp,

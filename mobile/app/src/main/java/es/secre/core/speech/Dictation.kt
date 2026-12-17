@@ -3,9 +3,11 @@ package es.secre.core.speech
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.speech.ModelDownloadListener
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 
 enum class DictationError { NO_SPEECH, PERMISSION, UNAVAILABLE, OTHER }
 
@@ -25,6 +27,9 @@ interface Dictation {
 
     /** Stops listening and releases the recognizer; a pending final result is dropped. */
     fun stop()
+
+    /** Asks the system to download the Spanish on-device model; [onResult] gets true once it is installed. */
+    fun downloadModel(onResult: (Boolean) -> Unit) = onResult(false)
 }
 
 object DictationErrors {
@@ -83,6 +88,42 @@ class AndroidDictation(private val context: Context) : Dictation {
 
     override fun stop() {
         recognizer?.let { release(it) }
+    }
+
+    override fun downloadModel(onResult: (Boolean) -> Unit) {
+        val main = ContextCompat.getMainExecutor(context)
+        val r = try {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } catch (_: Exception) {
+            onResult(false)
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+        r.triggerModelDownload(
+            intent,
+            main,
+            object : ModelDownloadListener {
+                override fun onProgress(completedPercent: Int) {}
+
+                override fun onSuccess() {
+                    r.destroy()
+                    onResult(true)
+                }
+
+                // The download is queued by the system; the user retries the mic once it has finished.
+                override fun onScheduled() {
+                    r.destroy()
+                    onResult(false)
+                }
+
+                override fun onError(error: Int) {
+                    r.destroy()
+                    onResult(false)
+                }
+            },
+        )
     }
 
     private fun release(r: SpeechRecognizer) {

@@ -9,6 +9,7 @@ import es.secre.core.auth.PairingParse
 import es.secre.core.auth.PairingPayload
 import es.secre.core.auth.PairingPayloads
 import es.secre.core.auth.PairingRepository
+import es.secre.core.auth.RePair
 import es.secre.core.auth.ServerUrlMemory
 import java.time.Clock
 import java.time.Duration
@@ -41,6 +42,8 @@ data class PairingUiState(
     val error: PairingError? = null,
     /** > 0 while pairing is locked (`PAIR_LOCKED`); buttons are disabled meanwhile. */
     val lockedSeconds: Int = 0,
+    /** Re-pairing from Ajustes: the old token stays until the new pairing succeeds (the name field is always shown). */
+    val rePair: Boolean = false,
 ) {
     val locked: Boolean get() = lockedSeconds > 0
     val canSubmit: Boolean get() = !busy && !locked && server.isNotBlank() && code.isNotBlank()
@@ -50,13 +53,19 @@ data class PairingUiState(
     val lockedMinutes: Int get() = (lockedSeconds + 59) / 60
 }
 
+/** Re-pairing: [oldDeviceId] is revoked (with the new token) once the new pairing works; [suggestedName] is free. */
+data class RePairPlan(val oldDeviceId: Long, val suggestedName: String, val flow: RePair)
+
 class PairingViewModel(
     private val repo: PairingRepository,
     private val urlMemory: ServerUrlMemory,
     private val clock: Clock,
+    private val rePair: RePairPlan? = null,
     private val onPaired: (deviceName: String) -> Unit,
 ) : ViewModel() {
-    private val _state = MutableStateFlow(PairingUiState())
+    private val _state = MutableStateFlow(
+        PairingUiState(deviceName = rePair?.suggestedName.orEmpty(), rePair = rePair != null),
+    )
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
     private var lockJob: Job? = null
 
@@ -99,7 +108,9 @@ class PairingViewModel(
         if (!_state.value.canScan) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
-            when (val out = repo.pair(payload, _state.value.deviceName)) {
+            val name = _state.value.deviceName
+            val out = rePair?.let { it.flow.pair(payload, name, it.oldDeviceId).outcome } ?: repo.pair(payload, name)
+            when (out) {
                 is PairOutcome.Paired -> {
                     _state.update { it.copy(busy = false, code = "") }
                     onPaired(out.pairing.deviceName)

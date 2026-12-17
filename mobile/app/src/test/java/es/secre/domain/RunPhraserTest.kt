@@ -295,8 +295,8 @@ class RunPhraserTest {
 
     @Test fun modeNamesFromContext() {
         val defs = listOf(
-            es.secre.core.api.ModeDef("work", 0, listOf("Trabajo", "oficina")),
-            es.secre.core.api.ModeDef("home", 0, emptyList()),
+            es.secre.core.api.ModeDef("work", "min", listOf("Trabajo", "oficina")),
+            es.secre.core.api.ModeDef("home", "min", emptyList()),
         )
         val names = ModeNames.map(defs)
         assertEquals("Trabajo", names["work"])

@@ -79,26 +79,3 @@ fun TodayPlaceholder(onSettings: () -> Unit) {
         },
     )
 }
-
-/** Bottom sheet stand-in (Voice, Mode): scrim dismisses, content card sits at the bottom. */
-@Composable
-fun SheetPlaceholder(@StringRes title: Int, onDismiss: () -> Unit) {
-    val colors = LocalSecreColors.current
-    Box(
-        Modifier.fillMaxSize().clickable(onClick = onDismiss),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(colors.surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .clickable(enabled = false) {}
-                .navigationBarsPadding()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ScreenHeader(stringResource(title))
-            StateBox(StateKind.Empty, stringResource(R.string.placeholder_message))
-        }
-    }
-}

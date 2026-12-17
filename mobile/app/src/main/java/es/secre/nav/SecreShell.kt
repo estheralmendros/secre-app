@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -95,7 +96,14 @@ fun SecreShell(graph: AppGraph) {
         }
     }
 
+    LaunchedEffect(graph) {
+        graph.unpairNotices.collect { name ->
+            snackbarHost.showSnackbar(context.getString(R.string.settings_unpair_offline, name), duration = SnackbarDuration.Long)
+        }
+    }
+
     // Gate: once paired, leave the pairing screen.
+
     LaunchedEffect(paired) {
         if (paired && navController.currentDestination?.hasRoute<Pairing>() == true) {
             navController.navigate(Today) { popUpTo<Pairing> { inclusive = true } }

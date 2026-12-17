@@ -127,6 +127,38 @@
     <string name="qa_confirm_text">Mucha gente usa @%1$s. Si lo silencias, todo el correo que te llegue desde @%1$s irá a Ruido. ¿Lo silencio igualmente?</string>
     <string name="qa_confirm_ok">Silenciar dominio</string>
     <string name="qa_confirm_cancel">Cancelar</string>
+
+    <!-- Listas -->
+    <string name="lists_loading">Cargando listas…</string>
+    <string name="lists_bubble_vip">Los correos de estas direcciones van a VIP.</string>
+    <string name="lists_bubble_muted">Lo que venga de aquí va a Ruido. Puedes poner una dirección (ana@ejemplo.es) o un dominio entero (ejemplo.es).</string>
+    <string name="lists_bubble_patterns">Avanzado: expresiones regulares que comparo con el remitente y el asunto. Lo que encaje va a Ruido.</string>
+    <string name="lists_field_vip">Dirección, como ana@ejemplo.es</string>
+    <string name="lists_field_muted">Dirección o dominio</string>
+    <string name="lists_field_patterns">Patrón</string>
+    <string name="lists_add">Añadir</string>
+    <string name="lists_err_empty">Escribe algo para añadir.</string>
+    <string name="lists_err_address">Escribe una dirección completa, como ana@ejemplo.es</string>
+    <string name="lists_err_domain">Escribe una dirección (ana@ejemplo.es) o un dominio con punto (ejemplo.es).</string>
+    <string name="lists_hint_address">dirección</string>
+    <string name="lists_hint_domain">dominio</string>
+    <string name="lists_remove">Quitar %1$s</string>
+    <string name="lists_removed">Quitado. Solo afecta al correo nuevo.</string>
+    <string name="lists_added">Añadido. Solo afecta al correo nuevo.</string>
+    <string name="lists_empty">Todavía no hay nada en esta lista.</string>
+    <string name="lists_filter">Filtrar</string>
+    <string name="lists_filter_none">Nada coincide con el filtro.</string>
+
+    <!-- Detalle de correo -->
+    <string name="email_loading">Cargando correo…</string>
+    <string name="email_gone">Este correo ya no está en la Pi (se borra pasado el tiempo de retención).</string>
+    <string name="email_field_received">Recibido</string>
+    <string name="email_field_account">Cuenta</string>
+    <string name="email_field_class">Clasificación</string>
+    <string name="email_field_labels">Etiquetas</string>
+    <string name="email_field_state">Estado</string>
+    <string name="email_field_digest">Resumen</string>
+    <string name="email_bubble">El contenido del correo no se guarda en la Pi; ábrelo en tu app de correo.</string>
     <string name="search_placeholder">Busca en documentos, correos y eventos</string>
     <string name="search_hint_bubble">Escribe al menos dos letras. Busco en tus documentos, correos y eventos.</string>
     <string name="search_chip_all">Todo</string>
@@ -151,4 +183,175 @@
     <string name="rules_why_title">Por qué pasó esto</string>
     <string name="rules_why_history">Historial</string>
     <string name="rules_why_empty">Aún no he hecho nada que contarte.</string>
+
+    <!-- Mode sheet -->
+    <string name="mode_loading">Cargando modos…</string>
+    <string name="mode_now_auto">Ahora: modo %1$s (automático)</string>
+    <string name="mode_now_manual_until">Ahora: modo %1$s (manual hasta las %2$s)</string>
+    <string name="mode_now_manual">Ahora: modo %1$s (manual)</string>
+    <string name="mode_now_none">Ahora: sin modo</string>
+    <string name="mode_auto_would_be">En automático sería: %1$s</string>
+    <string name="mode_none_configured">No hay modos configurados en la Pi (context.yml).</string>
+    <string name="mode_priority_all">Todo suena</string>
+    <string name="mode_priority_almost_all">Casi todo suena</string>
+    <string name="mode_priority_normal">Solo avisos normales o importantes</string>
+    <string name="mode_priority_important">Solo lo importante</string>
+    <string name="mode_priority_urgent">Solo lo urgente</string>
+    <string name="mode_duration_1h">1 h</string>
+    <string name="mode_duration_2h">2 h</string>
+    <string name="mode_duration_tomorrow">Hasta mañana</string>
+    <string name="mode_duration_until_eight">Hasta las 8:00</string>
+    <string name="mode_duration_max">Máximo (%1$d h)</string>
+    <string name="mode_apply">Aplicar</string>
+    <string name="mode_back_to_auto">Volver a automático</string>
+    <string name="mode_capped">La Pi lo ha limitado a %1$d h.</string>
+
+    <!-- Voice sheet -->
+    <string name="voice_idle">Toca el micrófono y dime qué necesitas.</string>
+    <string name="voice_listening">Te escucho…</string>
+    <string name="voice_thinking">Pensando…</string>
+    <string name="voice_no_speech">No te he oído. Toca el micrófono para repetir.</string>
+    <string name="voice_recognizer_failed">No he podido escucharte. Toca el micrófono para repetir o escribe.</string>
+    <string name="voice_permission_rationale">Necesito el micrófono para oírte. El audio no sale del teléfono: solo envío el texto a tu Pi.</string>
+    <string name="voice_allow_mic">Permitir micrófono</string>
+    <string name="voice_open_settings">Abrir ajustes</string>
+    <string name="voice_model_missing">Falta el reconocimiento de voz en español en este teléfono. Puedes descargarlo o escribir.</string>
+    <string name="voice_download_model">Descargar español</string>
+    <string name="voice_model_downloading">Descargando el español. Cuando termine, toca el micrófono.</string>
+    <string name="voice_answer_error">Algo falló al hacerlo; mira el historial.</string>
+    <string name="voice_see_history">Ver historial</string>
+    <string name="voice_mic">Hablar</string>
+    <string name="voice_listening_again">Volver a escuchar</string>
+    <string name="voice_type">Escribir</string>
+    <string name="voice_type_hint">Escribe lo que necesitas</string>
+    <string name="voice_close">Cerrar</string>
+
+    <!-- Rule editor -->
+    <string name="editor_title">Regla %1$s</string>
+    <string name="editor_title_new">Nueva regla</string>
+    <string name="editor_save">Guardar</string>
+    <string name="editor_loading">Cargando la regla…</string>
+    <string name="editor_missing">No encuentro esa regla. Puede que se haya borrado en la Pi.</string>
+    <string name="editor_id_label">Id</string>
+    <string name="editor_id_hint">mi-regla</string>
+    <string name="editor_text_label">Texto de la regla</string>
+    <string name="editor_error_title">La regla no es válida</string>
+    <string name="editor_error_line">Línea %1$d</string>
+    <string name="editor_error_mismatch_title">El id no coincide</string>
+    <string name="editor_error_failed_title">No se ha podido guardar</string>
+    <string name="editor_size">%1$s de 64 KB</string>
+    <string name="editor_too_large">La regla supera los 64 KB.</string>
+    <string name="editor_key_tab" translatable="false">⇥</string>
+    <string name="editor_key_tab_description">Sangría de dos espacios</string>
+    <string name="editor_key_dash" translatable="false">-</string>
+    <string name="editor_key_colon" translatable="false">:</string>
+    <string name="editor_key_braces" translatable="false">{{ }}</string>
+    <string name="editor_history">Ver su historial</string>
+    <string name="editor_footer">Para borrar una regla, borra su fichero en la Pi.</string>
+    <string name="editor_saved">Regla guardada</string>
+    <string name="editor_created">Regla creada</string>
+    <string name="editor_discard_title">¿Descarto los cambios?</string>
+    <string name="editor_discard">Descartar</string>
+    <string name="editor_keep_editing">Seguir editando</string>
+    <string name="editor_pi_changed">Esta regla ha cambiado en la Pi mientras la editabas.</string>
+    <string name="editor_pi_view">Ver la versión de la Pi</string>
+    <string name="editor_pi_confirm_title">¿Sustituyo tu texto por la versión de la Pi?</string>
+    <string name="editor_pi_confirm_text">Perderás los cambios que no hayas guardado.</string>
+    <string name="editor_pi_replace">Sustituir</string>
+    <string name="editor_pi_cancel">Cancelar</string>
+
+    <!-- Run history -->
+    <string name="history_all_rules">Todas las reglas</string>
+    <string name="history_clear_filter">Quitar el filtro de regla</string>
+    <string name="history_include_all">Incluir las que no se aplicaron</string>
+    <string name="history_picker_title">Filtrar por regla</string>
+    <string name="history_picker_empty">Todavía no hay reglas.</string>
+    <string name="history_loading">Cargando el historial…</string>
+    <string name="history_empty">Aún no hay ejecuciones.</string>
+    <string name="history_end">No hay más.</string>
+    <string name="history_late">Con retraso</string>
+    <string name="history_load_more_failed">No he podido cargar más ejecuciones.</string>
+    <string name="history_event_label">Evento</string>
+    <string name="history_actions_label">Acciones</string>
+    <string name="history_expanded">Expandido</string>
+    <string name="history_collapsed">Contraído</string>
+    <string name="history_no_actions">Sin acciones registradas.</string>
+
+    <!-- Ajustes (prd4 section 1) -->
+    <string name="settings_section_pairing">Emparejamiento</string>
+    <string name="settings_pairing_line">%1$s · %2$s</string>
+    <string name="settings_repair">Emparejar de nuevo</string>
+    <string name="settings_unpair">Desemparejar este teléfono</string>
+    <string name="settings_unpair_confirm">¿Desemparejo este teléfono? Dejará de usar el asistente hasta que lo emparejes otra vez.</string>
+    <string name="settings_unpair_ok">Desemparejar</string>
+    <string name="settings_unpair_offline">Este teléfono ya no está emparejado, pero no pude avisar a la Pi. Revócalo también en la Pi con sudo assistant-cli revoke %1$s</string>
+    <string name="settings_confirm_cancel">Cancelar</string>
+    <string name="settings_section_devices">Dispositivos</string>
+    <string name="settings_this_phone">Este teléfono</string>
+    <string name="settings_revoke">Revocar</string>
+    <string name="settings_revoke_confirm">¿Revoco «%1$s»? Dejará de poder usar el asistente.</string>
+    <string name="settings_revoked_header">Revocados (%1$d)</string>
+    <string name="settings_revoked_done">«%1$s» revocado.</string>
+    <string name="settings_devices_unavailable">No he podido cargar la lista de dispositivos.</string>
+    <string name="settings_section_places">Lugares</string>
+    <string name="settings_add_place">Añadir lugar</string>
+    <string name="settings_place_unknown">La Pi ya no conoce este lugar</string>
+    <string name="settings_places_empty">Sin geovallas en este teléfono. Avisan a la Pi cuando llegas a un lugar o te vas.</string>
+    <string name="settings_places_note">Las coordenadas se quedan en el teléfono; la Pi solo recibe «he llegado a casa».</string>
+    <string name="settings_section_networks">Redes Wi-Fi conocidas</string>
+    <string name="settings_networks_empty">La Pi no tiene redes Wi-Fi configuradas.</string>
+    <string name="settings_networks_footer">Se editan en context.yml en la Pi.</string>
+    <string name="settings_section_permissions">Permisos y batería</string>
+    <string name="perm_location">Ubicación: Permitir siempre</string>
+    <string name="perm_microphone">Micrófono</string>
+    <string name="perm_battery">Sin optimización de batería</string>
+    <string name="perm_speech">Reconocimiento de voz en el teléfono</string>
+    <string name="perm_tailscale">App Tailscale instalada</string>
+    <string name="perm_ntfy">Avisos con ntfy</string>
+    <string name="perm_ntfy_note">Las notificaciones llegan por ntfy, no por Secre.</string>
+    <string name="perm_ok">Correcto</string>
+    <string name="perm_missing">Falta</string>
+    <string name="perm_btn_allow">Permitir</string>
+    <string name="perm_btn_settings">Ajustes</string>
+    <string name="perm_btn_go">Ir</string>
+    <string name="perm_btn_download">Descargar español</string>
+    <string name="perm_btn_open">Abrir</string>
+    <string name="perm_btn_install">Instalar</string>
+    <string name="settings_section_signals">Señales en segundo plano</string>
+    <string name="settings_signals_switch">Enviar señales de contexto</string>
+    <string name="settings_signals_send_now">Enviar ahora</string>
+    <string name="settings_signals_last">Última enviada: %1$s</string>
+    <string name="settings_signals_paused_pair">Pausado: el teléfono no está emparejado</string>
+    <string name="settings_signals_paused_pi">Esperando conexión con la Pi</string>
+    <string name="settings_section_about">Acerca de</string>
+    <string name="settings_versions">Secre %1$s · Pi %2$s</string>
+    <string name="settings_version_unknown">—</string>
+    <string name="settings_version_mismatch">La app y la Pi tienen versiones distintas; actualiza la que sea más antigua.</string>
+    <string name="settings_licenses">Licencias</string>
+    <string name="settings_licenses_close">Cerrar</string>
+    <string name="settings_loading">Cargando los ajustes…</string>
+    <string name="geofence_title_new">Añadir lugar</string>
+    <string name="geofence_title_edit">Editar lugar</string>
+    <string name="geofence_place">Lugar</string>
+    <string name="geofence_no_places">La Pi no tiene lugares. Añádelos en places de context.yml.</string>
+    <string name="geofence_center">Centro</string>
+    <string name="geofence_use_location">Usar mi ubicación actual</string>
+    <string name="geofence_locating">Buscando tu ubicación…</string>
+    <string name="geofence_accuracy">Precisión ±%1$d m</string>
+    <string name="geofence_location_failed">No he podido obtener tu ubicación. Escribe las coordenadas.</string>
+    <string name="geofence_lat">Latitud</string>
+    <string name="geofence_lng">Longitud</string>
+    <string name="geofence_lat_error">Entre −90 y 90</string>
+    <string name="geofence_lng_error">Entre −180 y 180</string>
+    <string name="geofence_radius">Radio</string>
+    <string name="geofence_radius_value">%1$d m</string>
+    <string name="geofence_radius_note">Por debajo de 150 m la detección puede fallar.</string>
+    <string name="geofence_save">Guardar</string>
+    <string name="geofence_delete">Eliminar</string>
+    <string name="geofence_cancel">Cancelar</string>
+    <string name="geofence_delete_confirm">¿Elimino la geovalla de «%1$s»?</string>
+    <string name="geofence_saved">Geovalla guardada.</string>
+    <string name="geofence_deleted">Geovalla eliminada.</string>
+    <string name="pairing_repair_command" translatable="false">sudo assistant-cli pair --name %1$s</string>
+    <string name="pairing_repair_note">El nombre actual sigue en uso hasta que termine el emparejamiento; usa uno nuevo.</string>
 </resources>

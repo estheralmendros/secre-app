@@ -69,37 +69,7 @@ fun InboxScreen(graph: AppGraph, level: String, actions: InboxActions) {
     val state by vm.state.collectAsStateWithLifecycle()
     val times = remember(graph.clock) { ClockTimes(graph.clock) }
 
-    val snackbar = LocalSnackbarHost.current
-    val done = stringResource(R.string.inbox_done)
-    val undoLabel = stringResource(R.string.inbox_undo)
-    val undone = stringResource(R.string.inbox_undone)
-    val noNetwork = stringResource(R.string.load_error_no_network)
-    val unreachable = stringResource(R.string.load_error_unreachable)
-    val unexpected = stringResource(R.string.load_error_unexpected)
-    LaunchedEffect(vm) {
-        vm.events.collect { event ->
-            when (event) {
-                is InboxEvent.Done -> {
-                    val result = snackbar.showSnackbar(
-                        done,
-                        actionLabel = if (event.undo != null) undoLabel else null,
-                        duration = SnackbarDuration.Long,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) event.undo?.let(vm::undo)
-                }
-                InboxEvent.Undone -> snackbar.showSnackbar(undone, duration = SnackbarDuration.Short)
-                is InboxEvent.Failed -> snackbar.showSnackbar(
-                    when (val e = event.error) {
-                        is LoadError.Message -> e.text
-                        LoadError.NoNetwork -> noNetwork
-                        LoadError.Unreachable -> unreachable
-                        LoadError.Unexpected -> unexpected
-                    },
-                    duration = SnackbarDuration.Short,
-                )
-            }
-        }
-    }
+    CollectInboxEvents(vm.events, vm::undo)
 
     InboxContent(state, times, vm, actions)
     state.sheet?.let { sheet ->

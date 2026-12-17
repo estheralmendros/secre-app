@@ -262,6 +262,9 @@ data class RulesPage(val rules: List<RuleItem> = emptyList(), val invalid: List<
 @Serializable
 internal data class RuleEnvelope(val rule: RuleItem)
 
+/** Result of `PUT /rules/{id}`: [created] = HTTP 201 (new file), false = 200 (replaced). */
+data class RulePut(val rule: RuleItem, val created: Boolean)
+
 @Serializable
 data class RunItem(
     val id: Long,
@@ -312,7 +315,8 @@ data class ContextDevice(val id: Long, val name: String? = null)
 data class ContextMode(
     val value: String? = null,
     val source: String? = null,
-    @SerialName("min_priority") val minPriority: Int? = null,
+    /** ntfy priority name: `min|low|default|high|max` (a string on the wire). */
+    @SerialName("min_priority") val minPriority: String? = null,
     val override: ContextRow? = null,
     val auto: ContextRow? = null,
 )
@@ -331,7 +335,7 @@ data class ContextKey(
 @Serializable
 data class ModeDef(
     val id: String,
-    @SerialName("min_priority") val minPriority: Int = 0,
+    @SerialName("min_priority") val minPriority: String = "min",
     val aliases: List<String> = emptyList(),
 )
 

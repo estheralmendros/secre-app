@@ -53,7 +53,7 @@ sealed interface ApiOutcome {
 }
 
 private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-private val YAML_MEDIA = "text/yaml; charset=utf-8".toMediaType()
+private val YAML_MEDIA = "application/yaml; charset=utf-8".toMediaType()
 private val NOT_PAIRED = ApiError.ClientError(0, "NOT_PAIRED", "Este teléfono no está emparejado.")
 
 /**
@@ -125,8 +125,18 @@ class ApiClient(
 
     suspend fun rules(): RulesPage = get("/api/v1/rules", RulesPage.serializer())
 
-    suspend fun putRule(id: String, yaml: String): RuleItem =
-        send("PUT", "/api/v1/rules/${enc(id)}", yaml.toRequestBody(YAML_MEDIA), RuleEnvelope.serializer()).rule
+    /**
+     * Saves the rule file as UTF-8 YAML. [RulePut.created] is true for 201 (new file), false for 200 (replaced).
+     * 422 `RULE_INVALID` (`details.error`, `details.line`) and `RULE_ID_MISMATCH` arrive as [ApiError.Validation].
+     */
+    suspend fun putRule(id: String, yaml: String): RulePut {
+        var status = 0
+        val envelope = send(
+            "PUT", "/api/v1/rules/${enc(id)}", yaml.toRequestBody(YAML_MEDIA), RuleEnvelope.serializer(),
+            onStatus = { status = it },
+        )
+        return RulePut(envelope.rule, created = status == 201)
+    }
 
     suspend fun toggleRule(id: String): RuleItem =
         send("POST", "/api/v1/rules/${enc(id)}/toggle", EMPTY_BODY, RuleEnvelope.serializer()).rule
@@ -192,10 +202,16 @@ class ApiClient(
     private suspend fun <T> get(path: String, serializer: KSerializer<T>, query: HttpUrl.Builder.() -> Unit = {}): T =
         execute(Request.Builder().url(urlFor(null, path, query)).get().build(), http, serializer)
 
-    private suspend fun <T> send(method: String, path: String, body: RequestBody?, serializer: KSerializer<T>?): T {
+    private suspend fun <T> send(
+        method: String,
+        path: String,
+        body: RequestBody?,
+        serializer: KSerializer<T>?,
+        onStatus: (Int) -> Unit = {},
+    ): T {
         val request = Request.Builder().url(urlFor(null, path) {}).method(method, body).build()
         @Suppress("UNCHECKED_CAST")
-        return execute(request, http, serializer, allowEmpty = serializer == null) as T
+        return execute(request, http, serializer, allowEmpty = serializer == null, onStatus = onStatus) as T
     }
 
     private suspend fun <T> execute(
@@ -204,6 +220,7 @@ class ApiClient(
         serializer: KSerializer<T>?,
         acceptBodyOn: Set<Int> = emptySet(),
         allowEmpty: Boolean = false,
+        onStatus: (Int) -> Unit = {},
     ): T {
         val path = request.url.encodedPath
         val authenticated = !isPublicPath(path)
@@ -214,6 +231,7 @@ class ApiClient(
             fail(error, authenticated, path, null, e)
         }
         val code = raw.code
+        onStatus(code)
         val bearer = raw.bearer
         if (code in 200..299 || code in acceptBodyOn) {
             if (serializer == null) {

@@ -4,7 +4,9 @@ import es.secre.core.api.ApiClient
 import es.secre.core.api.SecreHttp
 import es.secre.core.api.SecreJson
 import es.secre.core.auth.FakeTokenStore
+import es.secre.core.auth.Pairing
 import es.secre.core.auth.PairingRepository
+import es.secre.core.auth.RePair
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -105,6 +107,29 @@ class PairingViewModelTest {
         assertTrue(vm.state.value.manualVisible)
         assertEquals("ABCD-2345", vm.state.value.code)
         assertFalse(vm.state.value.busy)
+        assertTrue(paired.isEmpty())
+    }
+
+    @Test fun rePairPrefillsTheSuggestedNameAndKeepsTheOldTokenWhenItFails() = runTest {
+        store.save(Pairing("https://pi.ts.net", "old_tok", 7, "pixel", Instant.parse("2026-12-01T00:00:00Z")))
+        val api = ApiClient({ null }, store, SecreHttp.create(store, "1"), SecreJson)
+        val repo = PairingRepository(api, store, store, clock)
+        val plan = RePairPlan(7, "pixel-2", RePair(repo) { api.revokeDevice(it) })
+        val rePairVm = PairingViewModel(repo, store, clock, plan) { paired += it }
+        advanceUntilIdle()
+        assertEquals("pixel-2", rePairVm.state.value.deviceName)
+        assertTrue(rePairVm.state.value.rePair)
+        server.shutdown()
+        rePairVm.onScanned(qr())
+        val deadline = System.currentTimeMillis() + 5_000
+        do {
+            advanceUntilIdle()
+            Thread.sleep(10)
+        } while (rePairVm.state.value.busy && System.currentTimeMillis() < deadline)
+        advanceUntilIdle()
+        assertEquals(PairingError.Unreachable, rePairVm.state.value.error)
+        assertEquals("old_tok", store.tokenBlocking())
+        assertEquals("pixel-2", rePairVm.state.value.deviceName)
         assertTrue(paired.isEmpty())
     }
 }

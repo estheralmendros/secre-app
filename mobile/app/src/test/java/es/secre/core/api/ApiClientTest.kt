@@ -190,21 +190,42 @@ class ApiClientTest {
         server.enqueue(json("""{"rules":[$rule],"invalid":[{"file":"mala.yml","error":"x","line":2,"source":"y"}]}"""))
         server.enqueue(json("""{"rule":$rule}""", 201))
         server.enqueue(json("""{"rule":$rule}"""))
+        server.enqueue(json("""{"rule":$rule}"""))
         val page = api.rules()
         assertEquals(4411L, page.rules.single().lastRun?.id)
         assertEquals("email.received", page.rules.single().`when`)
         assertEquals("mala.yml", page.invalid.single().file)
         val put = api.putRule("correo-vip", "id: correo-vip\n")
-        assertEquals("correo-vip", put.id)
+        assertEquals("correo-vip", put.rule.id)
+        assertTrue(put.created)
+        assertTrue(!api.putRule("correo-vip", "id: correo-vip\n").created)
         api.toggleRule("correo-vip")
         server.takeRequest()
         val putReq = server.takeRequest()
         assertEquals("PUT", putReq.method)
-        assertTrue(putReq.getHeader("Content-Type")!!.startsWith("text/yaml"))
+        assertEquals("application/yaml; charset=utf-8", putReq.getHeader("Content-Type"))
         assertEquals("id: correo-vip\n", putReq.body.readUtf8())
+        server.takeRequest()
         val toggle = server.takeRequest()
         assertEquals("POST", toggle.method)
         assertEquals("/api/v1/rules/correo-vip/toggle", toggle.path)
+    }
+
+    @Test fun putRuleSendsUtf8AndReportsInvalidDetails() = runBlocking {
+        server.enqueue(json("""{"rule":{"id":"café"}}""", 201))
+        api.putRule("cafe", "description: «café»\n")
+        val req = server.takeRequest()
+        assertEquals("application/yaml; charset=utf-8", req.getHeader("Content-Type"))
+        assertEquals("description: «café»\n", req.body.readUtf8())
+
+        server.enqueue(json("""{"error":{"code":"RULE_INVALID","message":"La regla no es válida.","details":{"error":"bad key","line":4}}}""", 422))
+        val invalid = apiError { api.putRule("x", "a: b") } as ApiError.Validation
+        assertEquals("RULE_INVALID", invalid.code)
+        assertEquals("4", invalid.details["line"].toString())
+        assertEquals("\"bad key\"", invalid.details["error"].toString())
+
+        server.enqueue(json("""{"error":{"code":"RULE_ID_MISMATCH","message":"El id no coincide.","details":{"error":"id 'a' must equal 'x'","line":null}}}""", 422))
+        assertEquals("RULE_ID_MISMATCH", (apiError { api.putRule("x", "id: a") } as ApiError.Validation).code)
     }
 
     @Test fun runs() = runBlocking {
@@ -225,10 +246,10 @@ class ApiClientTest {
     }
 
     @Test fun contextAndMode() = runBlocking {
-        val ctx = """{"mode":{"value":"trabajo","source":"manual","min_priority":0,"override":{"value":"trabajo","set_at":"2026-12-16T07:00:00Z","until":"2026-12-16T12:00:00Z","origin":"api","device":{"id":1,"name":"pixel"}},"auto":null},
+        val ctx = """{"mode":{"value":"trabajo","source":"manual","min_priority":"default","override":{"value":"trabajo","set_at":"2026-12-16T07:00:00Z","until":"2026-12-16T12:00:00Z","origin":"api","device":{"id":1,"name":"pixel"}},"auto":null},
             "location":{"value":"casa","last_value":"casa","stale":false,"set_at":"2026-12-16T06:00:00Z","expires_at":null,"origin":"wifi","device":null},
             "network":{"value":null,"last_value":null,"stale":false,"set_at":null,"expires_at":null,"origin":null,"device":null},
-            "modes":[{"id":"trabajo","min_priority":0,"aliases":["curro"]}],
+            "modes":[{"id":"trabajo","min_priority":"high","aliases":["curro"]}],
             "networks":[{"ssid":"MiCasa_5G","name":"casa","location":"casa"}],"places":["casa","oficina"],"override_max_hours":12,
             "config":{"file":"context.yml","present":true,"error":null,"line":null,"loaded_at":"2026-12-16T05:00:00Z"}}"""
         server.enqueue(json(ctx))
@@ -238,6 +259,8 @@ class ApiClientTest {
         assertEquals(listOf("casa", "oficina"), c.places)
         assertEquals("MiCasa_5G", c.networks.single().ssid)
         assertEquals(12, c.overrideMaxHours)
+        assertEquals("high", c.modes.single().minPriority)
+        assertEquals("default", c.mode.minPriority)
         assertEquals("pixel", c.mode.override?.device?.name)
         assertTrue(!c.capped)
         val until = Instant.parse("2026-12-16T12:00:00Z")

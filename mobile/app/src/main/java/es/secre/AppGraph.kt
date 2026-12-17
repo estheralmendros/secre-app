@@ -23,6 +23,16 @@ import es.secre.core.net.HealthProbe
 import es.secre.core.net.NetworkObserver
 import es.secre.core.net.bannerFor
 import es.secre.core.net.isRequestFailure
+import es.secre.signals.DataStoreGeofenceStore
+import es.secre.signals.DataStoreSignalSettings
+import es.secre.signals.EmptySignalQueue
+import es.secre.signals.GeofenceManager
+import es.secre.signals.GeofenceStore
+import es.secre.signals.InMemoryGeofenceStore
+import es.secre.signals.InMemorySignalSettings
+import es.secre.signals.NoopGeofenceManager
+import es.secre.signals.SignalQueue
+import es.secre.signals.SignalSettings
 import es.secre.ui.components.BannerUi
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +74,11 @@ class AppGraph(
     /** Evaluated whenever the banner is rebuilt: the launcher for Tailscale if it is installed, else null. */
     private val openTailscale: () -> (() -> Unit)? = { null },
     now: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Local geofences (DataStore, phone only) and the prd5 seams: replaced by the real signal pipeline there. */
+    val geofenceStore: GeofenceStore = InMemoryGeofenceStore(),
+    val geofenceManager: GeofenceManager = NoopGeofenceManager,
+    val signalQueue: SignalQueue = EmptySignalQueue,
+    val signalSettings: SignalSettings = InMemorySignalSettings(),
 ) {
     /** Resolved lazily from the stored pairing, so it works before and after pairing. */
     val api: ApiClient = ApiClient(
@@ -86,6 +101,15 @@ class AppGraph(
 
     fun announcePaired(deviceName: String) {
         pairedNames.trySend(deviceName)
+    }
+
+    private val offlineUnpairs = Channel<String>(Channel.BUFFERED)
+
+    /** One-shot: the device name of a phone unpaired without telling the Pi (the shell shows the `assistant-cli revoke` hint). */
+    val unpairNotices: Flow<String> = offlineUnpairs.receiveAsFlow()
+
+    fun announceUnpairedOffline(deviceName: String) {
+        offlineUnpairs.trySend(deviceName)
     }
 
     val bannerFlag = MutableStateFlow<BannerUi?>(null)
@@ -170,7 +194,12 @@ class AppGraph(
                     { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             }
-            return AppGraph(store, store, http, Clock.systemUTC(), scope, AndroidNetworkObserver(cm), openTailscale)
+            val signals = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("secre_signals") }
+            return AppGraph(
+                store, store, http, Clock.systemUTC(), scope, AndroidNetworkObserver(cm), openTailscale,
+                geofenceStore = DataStoreGeofenceStore(signals),
+                signalSettings = DataStoreSignalSettings(signals),
+            )
         }
     }
 }

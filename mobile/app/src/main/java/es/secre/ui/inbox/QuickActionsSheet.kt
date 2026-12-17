@@ -57,27 +57,13 @@ fun QuickActionsSheet(
             }
         }
     }
-    if (confirmDomain != null) {
-        AlertDialog(
-            onDismissRequest = onCancelDomain,
-            text = { Text(stringResource(R.string.qa_confirm_text, confirmDomain)) },
-            confirmButton = { TextAction(stringResource(R.string.qa_confirm_ok), onConfirmDomain) },
-            dismissButton = { TextAction(stringResource(R.string.qa_confirm_cancel), onCancelDomain) },
-        )
-    }
+    if (confirmDomain != null) PublicDomainConfirm(confirmDomain, onConfirmDomain, onCancelDomain)
 }
 
 @Composable
 private fun ReadyRows(model: QuickModel, onAction: (QuickKind) -> Unit, onPattern: () -> Unit) {
     model.rows.forEach { row ->
-        val (icon, title) = when (row.kind) {
-            QuickKind.VIP_ADD -> R.drawable.ic_star to stringResource(R.string.qa_vip_add)
-            QuickKind.VIP_REMOVE -> R.drawable.ic_star to stringResource(R.string.qa_vip_remove)
-            QuickKind.MUTE_ADDRESS -> R.drawable.ic_close to stringResource(R.string.qa_mute_address)
-            QuickKind.MUTE_DOMAIN -> R.drawable.ic_close to stringResource(R.string.qa_mute_domain, model.domain.orEmpty())
-            QuickKind.UNMUTE -> R.drawable.ic_check to stringResource(R.string.qa_unmute)
-        }
-        SheetRow(icon, title, row.subtitle) { onAction(row.kind) }
+        SheetRow(row.kind.iconRes(), row.kind.title(model.domain), row.subtitle) { onAction(row.kind) }
     }
     if (model.mutedGone) Note(stringResource(R.string.qa_unmuted_gone))
     if (model.patternInfo) SheetRow(R.drawable.ic_lists, stringResource(R.string.qa_pattern), null, onPattern)
@@ -111,5 +97,32 @@ private fun Note(text: String) {
         style = SecreType.bodySmall,
         color = LocalSecreColors.current.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = SecreDimens.screenX, vertical = 12.dp),
+    )
+}
+
+@DrawableRes
+fun QuickKind.iconRes(): Int = when (this) {
+    QuickKind.VIP_ADD, QuickKind.VIP_REMOVE -> R.drawable.ic_star
+    QuickKind.MUTE_ADDRESS, QuickKind.MUTE_DOMAIN -> R.drawable.ic_close
+    QuickKind.UNMUTE -> R.drawable.ic_check
+}
+
+@Composable
+fun QuickKind.title(domain: String?): String = when (this) {
+    QuickKind.VIP_ADD -> stringResource(R.string.qa_vip_add)
+    QuickKind.VIP_REMOVE -> stringResource(R.string.qa_vip_remove)
+    QuickKind.MUTE_ADDRESS -> stringResource(R.string.qa_mute_address)
+    QuickKind.MUTE_DOMAIN -> stringResource(R.string.qa_mute_domain, domain.orEmpty())
+    QuickKind.UNMUTE -> stringResource(R.string.qa_unmute)
+}
+
+/** The public-domain confirmation shared by the sheet, Listas and the email detail. */
+@Composable
+fun PublicDomainConfirm(domain: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        text = { Text(stringResource(R.string.qa_confirm_text, domain)) },
+        confirmButton = { TextAction(stringResource(R.string.qa_confirm_ok), onConfirm) },
+        dismissButton = { TextAction(stringResource(R.string.qa_confirm_cancel), onCancel) },
     )
 }

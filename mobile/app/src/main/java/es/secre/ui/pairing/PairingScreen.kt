@@ -38,6 +38,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import es.secre.R
 import es.secre.ui.components.PillButton
+import es.secre.ui.components.SecondaryHeader
 import es.secre.ui.components.SecreBubble
 import es.secre.ui.components.SecreIcon
 import es.secre.ui.components.TextAction
@@ -56,7 +57,7 @@ private fun startScan(context: Context, onResult: (String?) -> Unit, onFailure: 
 }
 
 @Composable
-fun PairingScreen(viewModel: PairingViewModel) {
+fun PairingScreen(viewModel: PairingViewModel, onBack: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     PairingContent(
@@ -67,6 +68,7 @@ fun PairingScreen(viewModel: PairingViewModel) {
         onCode = viewModel::onCodeChange,
         onName = viewModel::onNameChange,
         onSubmit = viewModel::submitManual,
+        onBack = onBack,
     )
 }
 
@@ -79,6 +81,7 @@ fun PairingContent(
     onCode: (String) -> Unit,
     onName: (String) -> Unit,
     onSubmit: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val colors = LocalSecreColors.current
     Column(
@@ -92,13 +95,18 @@ fun PairingContent(
             .padding(horizontal = SecreDimens.screenX, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        if (onBack != null) SecondaryHeader(stringResource(R.string.unpaired_repair), onBack, Modifier)
         SecreBubble(AnnotatedString(stringResource(R.string.pairing_welcome)), Modifier.fillMaxWidth())
 
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Step(1) {
                 Text(stringResource(R.string.pairing_step1), style = SecreType.body, color = colors.onSurface)
                 Text(
-                    stringResource(R.string.pairing_command),
+                    if (state.rePair) {
+                        stringResource(R.string.pairing_repair_command, state.deviceName.ifBlank { "<nombre>" })
+                    } else {
+                        stringResource(R.string.pairing_command)
+                    },
                     style = SecreType.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     color = colors.onSurface,
@@ -111,6 +119,19 @@ fun PairingContent(
             }
             Step(2) {
                 Text(stringResource(R.string.pairing_step2), style = SecreType.body, color = colors.onSurface)
+            }
+        }
+
+        if (state.rePair) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LabeledField(
+                    value = state.deviceName,
+                    onChange = onName,
+                    label = stringResource(R.string.pairing_field_name),
+                    keyboardType = KeyboardType.Text,
+                    enabled = !state.busy,
+                )
+                Text(stringResource(R.string.pairing_repair_note), style = SecreType.caption, color = colors.onSurfaceVariant)
             }
         }
 
@@ -166,7 +187,7 @@ private fun ManualForm(
             .padding(SecreDimens.cardPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Field(
+        LabeledField(
             value = state.server,
             onChange = onServer,
             label = stringResource(R.string.pairing_field_server),
@@ -174,7 +195,7 @@ private fun ManualForm(
             keyboardType = KeyboardType.Uri,
             enabled = !state.busy,
         )
-        Field(
+        LabeledField(
             value = state.code,
             onChange = onCode,
             label = stringResource(R.string.pairing_field_code),
@@ -183,13 +204,15 @@ private fun ManualForm(
             capitalization = KeyboardCapitalization.Characters,
             enabled = !state.busy,
         )
-        Field(
-            value = state.deviceName,
-            onChange = onName,
-            label = stringResource(R.string.pairing_field_name),
-            keyboardType = KeyboardType.Text,
-            enabled = !state.busy,
-        )
+        if (!state.rePair) {
+            LabeledField(
+                value = state.deviceName,
+                onChange = onName,
+                label = stringResource(R.string.pairing_field_name),
+                keyboardType = KeyboardType.Text,
+                enabled = !state.busy,
+            )
+        }
         PillButton(
             text = stringResource(if (state.busy) R.string.pairing_busy else R.string.pairing_submit),
             onClick = onSubmit,
@@ -200,7 +223,7 @@ private fun ManualForm(
 }
 
 @Composable
-private fun Field(
+internal fun LabeledField(
     value: String,
     onChange: (String) -> Unit,
     label: String,

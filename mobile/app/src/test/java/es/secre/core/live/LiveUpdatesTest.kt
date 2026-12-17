@@ -121,6 +121,20 @@ class LiveUpdatesTest {
         assertEquals(listOf(UnpairReason.REVOKED), store.clears)
     }
 
+    @Test fun close4403AfterRePairingKeepsTheNewPairingAndReconnectsWithIt() {
+        val auth = CopyOnWriteArrayList<String>()
+        serveWs(onAuth = {
+            // The old device was revoked after a re-pairing: the socket still held the old token.
+            runBlocking { store.save(Pairing("https://x", "new_tok", 9, "pixel-2", Instant.EPOCH)) }
+            it.close(4403, "revoked")
+        })
+        serveWs(authMessages = auth)
+        live()
+        waitUntil("reconnect") { auth.isNotEmpty() }
+        assertEquals("""{"type":"auth","token":"new_tok"}""", auth.first())
+        assertTrue(store.clears.isEmpty())
+    }
+
     @Test fun close4401ThenRest401Unpairs() {
         serveWs(onAuth = { it.close(4401, "unauthorized") })
         restCheck = { throw ApiException(ApiError.Unauthorized("no")) }

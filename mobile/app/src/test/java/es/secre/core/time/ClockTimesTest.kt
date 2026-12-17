@@ -78,4 +78,23 @@ class ClockTimesTest {
         assertEquals("16:30", times().hm(at("2026-12-17T15:30:00Z")))
         assertEquals("8:05", times().hm(at("2026-12-17T07:05:00Z")))
     }
+
+    @Test fun dayHeaderIsHoyAyerOrLongWeekday() {
+        val t = times()
+        assertEquals("Hoy", t.dayHeader(at("2026-12-17T07:12:00Z")))
+        assertEquals("Ayer", t.dayHeader(at("2026-12-16T10:00:00Z")))
+        assertEquals("lunes 14 dic", t.dayHeader(at("2026-12-14T10:00:00Z")))
+        assertEquals("miércoles 2 sept", t.dayHeader(at("2026-09-02T10:00:00Z")))
+        assertEquals("martes 30 dic 2025", t.dayHeader(at("2025-12-30T10:00:00Z")))
+    }
+
+    @Test fun dayHeaderUsesTheMadridDate() {
+        // 23:30 UTC on the 16th is 00:30 on the 17th in Madrid
+        assertEquals("Hoy", times().dayHeader(at("2026-12-16T23:30:00Z")))
+    }
+
+    @Test fun fullDateAlwaysShowsTheYear() {
+        assertEquals("12 dic 2026", times().fullDate(at("2026-12-12T09:00:00Z")))
+        assertEquals("1 ene 2025", times().fullDate(at("2024-12-31T23:30:00Z"))) // 00:30 Madrid on Jan 1st
+    }
 }

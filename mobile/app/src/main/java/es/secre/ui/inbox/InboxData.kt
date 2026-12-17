@@ -6,11 +6,15 @@ import es.secre.core.api.InboxPage
 import es.secre.core.api.Level
 import es.secre.core.api.ListChangeResult
 
-/** What Bandeja reads and writes; a seam so the ViewModel is tested without HTTP. */
-interface InboxData {
-    suspend fun page(level: Level, beforeId: Long?, limit: Int): InboxPage
+/** The quick-actions requests (S2 detail, S3 list change), shared by Bandeja's sheet and the email detail. */
+interface QuickData {
     suspend fun detail(id: Long): EmailDetail
     suspend fun change(change: QuickActions.ListChange): ListChangeResult
+}
+
+/** What Bandeja reads and writes; a seam so the ViewModel is tested without HTTP. */
+interface InboxData : QuickData {
+    suspend fun page(level: Level, beforeId: Long?, limit: Int): InboxPage
 }
 
 class ApiInboxData(private val api: ApiClient) : InboxData {

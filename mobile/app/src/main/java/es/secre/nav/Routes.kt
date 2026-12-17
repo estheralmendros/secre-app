@@ -41,3 +41,6 @@ const val LISTS_TAB_PATTERNS = "patterns"
 
 /** Deep link of the voice sheet (widget, shortcut, tile). `{autoStart}` binds to [Voice.autoStart]. */
 const val VOICE_DEEP_LINK = "secre://voice?autostart={autoStart}"
+
+/** Re-pairing from Ajustes: the old device [oldDeviceId] is revoked once the new pairing works; [name] is a free device name. */
+@Serializable data class PairAgain(val oldDeviceId: Long, val name: String)

@@ -5,13 +5,17 @@ import es.secre.core.api.EmailItem
 object ReasonChips {
     const val MAX_VISIBLE = 3
 
+    /** The chip of the classification reason alone; null for default or unknown reasons. */
+    fun reasonChip(reason: String): String? = when (reason) {
+        "vip" -> "Lista VIP"
+        "muted" -> "Silenciado"
+        "pattern" -> "Patrón"
+        "newsletter" -> "Boletín"
+        else -> null
+    }
+
     fun chips(email: EmailItem): List<String> = buildList {
-        when (email.reason) {
-            "vip" -> add("Lista VIP")
-            "muted" -> add("Silenciado")
-            "pattern" -> add("Patrón")
-            "newsletter" -> add("Boletín")
-        }
+        reasonChip(email.reason)?.let(::add)
         if (email.archivedAt != null) add(email.folder?.let { "Movido a $it" } ?: "Archivado")
         if (email.digestAt != null && email.digestedAt == null) add("En el resumen")
         addAll(email.labels)

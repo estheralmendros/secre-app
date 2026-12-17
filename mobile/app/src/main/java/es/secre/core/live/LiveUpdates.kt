@@ -65,7 +65,7 @@ class LiveUpdates(
     /** How the last connection ended. */
     private sealed interface Ended {
         data object NotPaired : Ended
-        data class Closed(val code: Int, val connectedMs: Long) : Ended
+        data class Closed(val code: Int, val connectedMs: Long, val token: String) : Ended
         data class Handshake(val status: Int) : Ended
         data object Failure : Ended
     }
@@ -100,10 +100,14 @@ class LiveUpdates(
                             if (unauthorizedConfirmed()) return
                             backoff.delayMs(attempt++)
                         }
-                        CLOSE_REVOKED -> {
-                            session.unpair(UnpairReason.REVOKED)
-                            return
-                        }
+                        CLOSE_REVOKED ->
+                            // After a re-pairing the old socket is closed because its device was revoked: not us.
+                            if (tokens.tokenBlocking() != ended.token) {
+                                0L
+                            } else {
+                                session.unpair(UnpairReason.REVOKED)
+                                return
+                            }
                         CLOSE_POLICY -> forbidden()
                         else -> backoff.delayMs(attempt++)
                     }
@@ -116,7 +120,7 @@ class LiveUpdates(
                 }
                 Ended.Failure -> backoff.delayMs(attempt++)
             }
-            sleep(wait)
+            if (wait > 0) sleep(wait)
         }
     }
 
@@ -168,11 +172,11 @@ class LiveUpdates(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(if (code == 1005) 1000 else code, null)
-                done.complete(Ended.Closed(code, connectedFor()))
+                done.complete(Ended.Closed(code, connectedFor(), token))
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                done.complete(Ended.Closed(code, connectedFor()))
+                done.complete(Ended.Closed(code, connectedFor(), token))
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {

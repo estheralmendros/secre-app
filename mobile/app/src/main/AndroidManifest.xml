@@ -4,10 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Geofences (Ajustes, prd4 1.2) and "Usar mi ubicación actual"; background location for the prd5 pipeline. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <!-- Checklist row "Sin optimización de batería" (sideloaded app, no Play policy). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Package visibility: detect Tailscale to offer "Abrir Tailscale" in the banner. -->
+    <!-- Package visibility: detect Tailscale ("Abrir Tailscale" in the banner) and ntfy (Ajustes checklist). -->
     <queries>
         <package android:name="com.tailscale.ipn" />
+        <package android:name="io.heckel.ntfy" />
     </queries>
 
     <application
