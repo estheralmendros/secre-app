@@ -10,10 +10,10 @@ VENV := backend/.venv
 VBIN = $(if $(wildcard $(VENV)/Scripts),$(VENV)/Scripts,$(VENV)/bin)
 PY = $(VBIN)/python
 
-.PHONY: help install dev test test-backend test-deploy test-pi-compat lint format deploy test-mobile apk mobile-test mobile-build
+.PHONY: help install dev test test-backend test-deploy test-pi-compat lint format deploy test-mobile apk
 
 help:
-	@echo "make install | dev | test | test-backend | test-deploy | lint | format | deploy | test-pi-compat | test-mobile | apk | mobile-test | mobile-build"
+	@echo "make install | dev | test | test-backend | test-deploy | lint | format | deploy | test-pi-compat | test-mobile | apk"
 
 install:
 	@test -n "$(PYTHON)" || { echo "Python >= 3.11 not found (set PYTHON=...)"; exit 1; }
@@ -36,7 +36,8 @@ test-backend:
 # One `bash -n` per file: with several files bash parses only the first one.
 test-deploy:
 	find deploy -name '*.sh' -print0 | xargs -0 -n1 bash -n
-	@if command -v shellcheck >/dev/null 2>&1; then find deploy -name '*.sh' -exec shellcheck -S warning {} +; \
+	bash -n mobile/build_apk.sh
+	@if command -v shellcheck >/dev/null 2>&1; then find deploy -name '*.sh' -exec shellcheck -S warning {} + && shellcheck -S warning mobile/build_apk.sh; \
 	else echo "shellcheck not installed: skipped"; fi
 	@for t in deploy/tests/test_*.sh; do bash "$$t" || exit 1; done
 
@@ -74,10 +75,3 @@ test-mobile:
 # (env SECRE_KEYSTORE* or mobile/keystore.properties); see mobile/build_apk.sh.
 apk:
 	bash mobile/build_apk.sh
-
-# Kept from earlier slices: all variants' unit tests / debug APK.
-mobile-test:
-	cd mobile && ./gradlew test
-
-mobile-build:
-	cd mobile && ./gradlew assembleDebug

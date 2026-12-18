@@ -127,9 +127,19 @@ class RefreshCoordinatorTest {
     @Test fun refreshAllCountsAgainstTheBucket() = runTest {
         val c = coordinator(); val k = Counter()
         c.register("a", Topic.entries.associateWith { k.loader(it.wire) }).setVisible(true)
+        advanceTimeBy(10_000)
         c.refreshAll()
         advanceTimeBy(1_000)
         assertEquals(6, k.calls.size)
+    }
+
+    @Test fun refreshAllSkipsTopicsJustLoadedByTheScreen() = runTest {
+        val c = coordinator(); val k = Counter()
+        c.register("a", mapOf(Topic.INBOX to k.loader("inbox"))).setVisible(true)
+        advanceTimeBy(500)
+        c.refreshAll() // auth_ok half a second after the screen's own first load
+        advanceTimeBy(1_000)
+        assertEquals(0, k.count("inbox"))
     }
 
     @Test fun userActionsBypassBudgetAndInterval() = runTest {

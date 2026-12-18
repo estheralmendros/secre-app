@@ -1,7 +1,9 @@
 package es.secre.ui.history
 
+import es.secre.R
 import es.secre.core.api.RunItem
 import es.secre.domain.Tone
+import es.secre.ui.common.UiText
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -37,13 +39,13 @@ class RunHistoryPresenterTest {
     ) = RunItem(id, rule, Instant.parse(ts), status, dry, late, skippedBy, error, json(event), result?.let { Json.parseToJsonElement(it) })
 
     @Test fun badgesFollowTheStatusTable() {
-        assertEquals(BadgeUi("Hecho", Tone.MINT), p.badge("ok"))
-        assertEquals(BadgeUi("Falló", Tone.PEACH), p.badge("error"))
-        assertEquals(BadgeUi("En prueba", Tone.SKY), p.badge("dry_run"))
-        assertEquals(BadgeUi("No se aplicó", Tone.CHIP), p.badge("no_match"))
-        assertEquals(BadgeUi("Omitida", Tone.CHIP), p.badge("skipped"))
-        assertEquals(BadgeUi("En curso", Tone.LILAC), p.badge("running"))
-        assertEquals(BadgeUi("raro", Tone.CHIP), p.badge("raro"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_ok), Tone.MINT), p.badge("ok"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_error), Tone.PEACH), p.badge("error"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_dry_run), Tone.SKY), p.badge("dry_run"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_no_match), Tone.CHIP), p.badge("no_match"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_skipped), Tone.CHIP), p.badge("skipped"))
+        assertEquals(BadgeUi(UiText.Res(R.string.history_badge_running), Tone.LILAC), p.badge("running"))
+        assertEquals(BadgeUi(UiText.Raw("raro"), Tone.CHIP), p.badge("raro"))
     }
 
     @Test fun rowShowsTimePhraseTitleAndBadge() {
@@ -54,7 +56,7 @@ class RunHistoryPresenterTest {
         assertEquals("8:12", row.time)
         assertEquals("Te avisé: «Correo VIP: Ana Ruiz»", row.phrase)
         assertEquals("Aviso de correo VIP", row.ruleTitle)
-        assertEquals("Hecho", row.badge.label)
+        assertEquals(UiText.Res(R.string.history_badge_ok), row.badge.label)
         assertFalse(row.late)
         assertNull(row.suppressedLine)
     }
@@ -69,20 +71,20 @@ class RunHistoryPresenterTest {
 
     @Test fun suppressedActionAddsTheModeLine() {
         val r = run(result = """{"actions":[{"action":"notify","status":"ok","suppressed":true,"suppressed_mode":"home"}]}""")
-        assertEquals("Silenciado por el modo casa", p.row(r, titles, modes).suppressedLine)
+        assertEquals(UiText.Res(R.string.history_suppressed_by_mode, "casa"), p.row(r, titles, modes).suppressedLine)
     }
 
     @Test fun suppressedWithoutKnownModeKeepsTheRawId() {
         val r = run(result = """{"actions":[{"action":"notify","status":"ok","suppressed":true,"suppressed_mode":"sleep"}]}""")
-        assertEquals("Silenciado por el modo sleep", p.row(r, titles, modes).suppressedLine)
+        assertEquals(UiText.Res(R.string.history_suppressed_by_mode, "sleep"), p.row(r, titles, modes).suppressedLine)
     }
 
     @Test fun expandedShowsEventTypeAndTime() {
         val e = p.row(run(), titles, modes).expanded
-        assertEquals("email.received · jueves 17 dic 2026, 8:11", e.eventLine)
+        assertEquals(UiText.Res(R.string.history_event_line, "email.received", "jueves 17 dic 2026, 8:11"), e.eventLine)
     }
 
-    @Test fun expandedActionStatusesAreSpanish() {
+    @Test fun expandedActionStatusesUseResources() {
         val e = p.row(
             run(
                 result = """{"actions":[
@@ -96,10 +98,10 @@ class RunHistoryPresenterTest {
         ).expanded
         assertEquals(
             listOf(
-                ActionLineUi("notify", "hecha", null),
-                ActionLineUi("email.archive", "habría hecho", null),
-                ActionLineUi("webhook", "falló", "timeout after 10s"),
-                ActionLineUi("notify", "silenciada", null),
+                ActionLineUi("notify", UiText.Res(R.string.history_action_done), null),
+                ActionLineUi("email.archive", UiText.Res(R.string.history_action_would_run), null),
+                ActionLineUi("webhook", UiText.Res(R.string.history_action_failed), "timeout after 10s"),
+                ActionLineUi("notify", UiText.Res(R.string.history_action_suppressed), null),
             ),
             e.actions,
         )
@@ -108,12 +110,12 @@ class RunHistoryPresenterTest {
     @Test fun expandedCarriesTheRunErrorAndSkippedBy() {
         val e = p.row(run(status = "skipped", skippedBy = "b", error = "boom"), titles, modes).expanded
         assertEquals("boom", e.error)
-        assertEquals("Tuvo prioridad «Otra»", e.skippedBy)
+        assertEquals(UiText.Res(R.string.history_skipped_by, "Otra"), e.skippedBy)
         assertEquals(emptyList<ActionLineUi>(), e.actions)
     }
 
     @Test fun skippedByWithUnknownRuleUsesTheId() {
-        assertEquals("Tuvo prioridad «zzz»", p.row(run(status = "skipped", skippedBy = "zzz"), titles, modes).expanded.skippedBy)
+        assertEquals(UiText.Res(R.string.history_skipped_by, "zzz"), p.row(run(status = "skipped", skippedBy = "zzz"), titles, modes).expanded.skippedBy)
     }
 
     @Test fun groupsRunsByMadridDayKeepingOrder() {

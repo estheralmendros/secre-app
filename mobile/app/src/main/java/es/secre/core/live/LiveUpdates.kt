@@ -65,7 +65,10 @@ class LiveUpdates(
     /** How the last connection ended. */
     private sealed interface Ended {
         data object NotPaired : Ended
-        data class Closed(val code: Int, val connectedMs: Long, val token: String) : Ended
+        data class Closed(val code: Int, val connectedMs: Long, val token: String) : Ended {
+            // The token must never reach logs.
+            override fun toString(): String = "Closed(code=$code, connectedMs=$connectedMs)"
+        }
         data class Handshake(val status: Int) : Ended
         data object Failure : Ended
     }
@@ -75,11 +78,6 @@ class LiveUpdates(
         job = scope.launch {
             active.distinctUntilChanged().collectLatest { if (it) runLoop() }
         }
-    }
-
-    fun stop() {
-        job?.cancel()
-        job = null
     }
 
     /** The `ConnectionMonitor` went back to OK: retry now instead of waiting out the backoff. */

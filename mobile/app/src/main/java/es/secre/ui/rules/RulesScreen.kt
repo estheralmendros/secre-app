@@ -41,7 +41,7 @@ import es.secre.nav.LocalSnackbarHost
 import es.secre.nav.LocalTabBottomPadding
 import es.secre.nav.LocalTabReselect
 import es.secre.nav.TabKey
-import es.secre.ui.common.LoadError
+import es.secre.ui.common.rememberLoadErrorText
 import es.secre.ui.common.text
 import es.secre.ui.components.AvatarTile
 import es.secre.ui.components.BannerSlot
@@ -81,19 +81,12 @@ fun RulesScreen(graph: AppGraph, actions: RulesActions) {
     val state by vm.state.collectAsStateWithLifecycle()
 
     val snackbar = LocalSnackbarHost.current
-    val noNetwork = stringResource(R.string.load_error_no_network)
-    val unreachable = stringResource(R.string.load_error_unreachable)
-    val unexpected = stringResource(R.string.load_error_unexpected)
+    val loadErrorText = rememberLoadErrorText()
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
                 is RulesEvent.ToggleFailed -> snackbar.showSnackbar(
-                    when (val e = event.error) {
-                        is LoadError.Message -> e.text
-                        LoadError.NoNetwork -> noNetwork
-                        LoadError.Unreachable -> unreachable
-                        LoadError.Unexpected -> unexpected
-                    },
+                    loadErrorText(event.error),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -112,7 +105,7 @@ fun RulesContent(state: RulesUiState, actions: RulesActions, onToggle: (String) 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenHeader(
             stringResource(R.string.screen_rules),
-            subtitle = state.subtitle.takeIf { !state.loading && state.error == null },
+            subtitle = state.subtitle?.takeIf { !state.loading && state.error == null }?.text(),
             action = { PillButton(stringResource(R.string.rules_new), actions.onNew, icon = R.drawable.ic_plus) },
         )
         LazyColumn(
@@ -161,15 +154,17 @@ private fun TriggerIcon.drawable(): Int = when (this) {
 @Composable
 private fun RuleCard(card: RuleCardUi, onEdit: (String) -> Unit, onToggle: (String) -> Unit) {
     val tone = card.tile.tone.colors()
+    val status = card.statusLine.text()
+    val dryRunLabel = stringResource(R.string.rules_badge_dry_run)
     ListCard(
         tile = { AvatarTile(tone.container, tone.content, icon = card.tile.icon.drawable()) },
         title = card.title,
         // D15: the disabled line keeps full text colour, so it is not "secondary".
-        lines = listOf(CardLine(card.statusLine, secondary = card.enabled, maxLines = 2)),
+        lines = listOf(CardLine(status, secondary = card.enabled, maxLines = 2)),
         onClick = { onEdit(card.id) },
-        description = card.description,
+        description = listOfNotNull(card.title, status, dryRunLabel.takeIf { card.dryRun }).joinToString(". "),
         endInset = 52.dp,
-        extra = if (card.dryRun) ({ Badge(stringResource(R.string.rules_badge_dry_run)) }) else null,
+        extra = if (card.dryRun) ({ Badge(dryRunLabel) }) else null,
         menu = {
             Box(Modifier.fillMaxWidth().padding(top = 10.dp, end = 8.dp), contentAlignment = Alignment.TopEnd) {
                 RuleSwitch(card.enabled, { onToggle(card.id) }, card.title)
@@ -181,12 +176,13 @@ private fun RuleCard(card: RuleCardUi, onEdit: (String) -> Unit, onToggle: (Stri
 @Composable
 private fun InvalidCard(card: InvalidCardUi, onOpen: (String) -> Unit) {
     val colors = LocalSecreColors.current
+    val text = card.text.text()
     ListCard(
         tile = { AvatarTile(colors.peach, colors.onPeach, icon = R.drawable.ic_alert) },
         title = card.file,
-        lines = listOf(CardLine(card.text, maxLines = 2)),
+        lines = listOf(CardLine(text, maxLines = 2)),
         onClick = { onOpen(card.file) },
-        description = "${card.file}. ${card.text}",
+        description = "${card.file}. $text",
     )
 }
 

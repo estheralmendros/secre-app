@@ -14,6 +14,8 @@ import es.secre.core.live.Topic
 import es.secre.domain.TextSegment
 import es.secre.domain.TodaySummary
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
+import es.secre.ui.common.loadError
 import es.secre.ui.common.toLoadError
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -91,15 +93,7 @@ class TodayViewModel(
 
     override fun onCleared() = registration.close()
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
-    private fun Throwable.loadError(): LoadError = (this as? ApiException)?.error?.toLoadError() ?: LoadError.Unexpected
 
     private fun Throwable.calendarDisabled(): Boolean =
         ((this as? ApiException)?.error as? ApiError.Conflict)?.code == CALENDAR_DISABLED
@@ -185,7 +179,9 @@ class TodayViewModel(
         val enabled = calendarEnabled
         val vip = presenter.vip(inbox)
         val hero = if (enabled) presenter.hero(next) else null
-        related.set(if (enabled && next?.event != null) RelatedSnapshot(next!!.event!!.title, next!!.related) else null)
+        val current = next
+        val currentEvent = current?.event
+        related.set(if (enabled && current != null && currentEvent != null) RelatedSnapshot(currentEvent.title, current.related) else null)
         _state.value = TodayUiState(
             loading = loading,
             error = error,

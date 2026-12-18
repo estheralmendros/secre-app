@@ -1,6 +1,5 @@
 package es.secre.domain
 
-import androidx.compose.ui.text.AnnotatedString
 import es.secre.core.api.CalendarEvent
 import es.secre.core.api.CalendarNext
 import java.time.Instant
@@ -71,12 +70,5 @@ class TodaySummaryTest {
     @Test fun missingStartsInMinutesIsDerivedFromStart() {
         val s = plain(morning, event("2026-12-17T07:25:00Z", null), vip = 0)
         assertEquals("Buenos días. Tienes una reunión en 25 min. No hay correos VIP nuevos.", text(s))
-    }
-
-    @Test fun composeConvertsBoldSegmentsToSpans() {
-        val a: AnnotatedString = TodaySummary.compose(morning, event("2026-12-17T07:25:00Z", 25), true, 2, false)
-        assertEquals("Buenos días. Tienes una reunión en 25 min y 2 correos VIP en las últimas 24 horas.", a.text)
-        val spans = a.spanStyles.map { a.text.substring(it.start, it.end) }
-        assertEquals(listOf("en 25 min", "2 correos VIP"), spans)
     }
 }

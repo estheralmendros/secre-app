@@ -24,4 +24,12 @@ class StoreSignalQueue(
     }
 
     override fun sendNow() = kicker.kick()
+
+    /** After a successful (re-)pairing or when signals are re-enabled: a 401 pause no longer applies, replay the queue. */
+    override suspend fun onSessionRestored() {
+        store.mutate { st ->
+            Mutation(if (st.lastError == SignalErrors.UNAUTHORIZED) st.copy(lastError = null) else st, Unit)
+        }
+        kicker.kick()
+    }
 }

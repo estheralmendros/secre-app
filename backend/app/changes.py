@@ -54,6 +54,17 @@ class ChangeFeed:
             self._pending.clear()
             self._scheduled = False
 
+    async def drain(self, timeout: float = 2.0) -> None:
+        """Await the broadcasts already in flight (cancelling stragglers); call before ``bind_loop(None)``."""
+        tasks = list(self._tasks)
+        if not tasks:
+            return
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
     def touch(self, *topics: str) -> None:
         """Mark topics as changed. Any thread; unknown topic -> ValueError; no loop -> no-op."""
         unknown = [t for t in topics if t not in TOPICS]

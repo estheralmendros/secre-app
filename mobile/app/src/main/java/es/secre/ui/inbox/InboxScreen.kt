@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +45,7 @@ import es.secre.ui.components.RoundIconButton
 import es.secre.ui.components.ScreenHeader
 import es.secre.ui.components.SecreBubble
 import es.secre.ui.components.SegmentedControl
+import es.secre.ui.components.TextAction
 import es.secre.ui.components.StateBox
 import es.secre.ui.components.StateKind
 import es.secre.ui.theme.SecreDimens
@@ -146,6 +150,9 @@ private fun InboxContent(state: InboxUiState, times: ClockTimes, vm: InboxViewMo
                         EmailCard(mail, times, onClick = { actions.onEmail(mail.id) }, onMore = { vm.openActions(mail) })
                     }
                     if (state.loadingMore) item { StateBox(StateKind.Loading, stringResource(R.string.inbox_loading_more)) }
+                    if (state.loadMoreFailed) {
+                        item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextAction(stringResource(R.string.load_retry), vm::retryLoadMore) } }
+                    }
                 }
             }
         }

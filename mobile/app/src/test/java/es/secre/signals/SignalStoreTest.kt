@@ -140,14 +140,12 @@ class SignalStoreTest {
         assertNull(alarm("b", at(7, 0), now).key)
     }
 
-    @Test fun retryBumpsAttemptsAndErrorsAreKept() = runBlocking {
+    @Test fun errorsAreKept() = runBlocking {
         for (s in stores()) {
             s.enqueueGeofence("casa", true, "a", now)
-            s.markAttempt("a")
-            s.markAttempt("a")
             s.setLastError("RETRY")
             val st = s.snapshot()
-            assertEquals(2, st.queue.single().attempts)
+            assertEquals(1, st.queue.size)
             assertEquals("RETRY", st.lastError)
         }
     }
@@ -181,6 +179,16 @@ class SignalStoreTest {
 
         ds.updateData { p ->
             p.toMutablePreferences().also { it[androidx.datastore.preferences.core.stringPreferencesKey("signal_state")] = "{broken" }
+        }
+        assertEquals(SignalState(), DataStoreSignalStore(ds).snapshot())
+    }
+
+    @Test fun aBadTimestampReadsAsEmptyInsteadOfCrashing() = runBlocking {
+        val ds = MemoryPrefs()
+        ds.updateData { p ->
+            p.toMutablePreferences().also {
+                it[androidx.datastore.preferences.core.stringPreferencesKey("signal_state")] = """{"geofenceSyncedAt":"not-a-date"}"""
+            }
         }
         assertEquals(SignalState(), DataStoreSignalStore(ds).snapshot())
     }

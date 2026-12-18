@@ -14,7 +14,8 @@ from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 from ruamel.yaml import YAML
 
-from app.api.deps import get_conn
+from app import db
+from app.api.deps import db_slot, get_conn
 from app.api.errors import ApiError, not_found
 from app.rules.loader import LoadError, RuleNotFound
 from app.rules.model import RULE_ID_RE, Rule, RuleError
@@ -51,6 +52,16 @@ def _last_run_of(pool, rule_id: str) -> dict[str, Any] | None:
     """Worker-thread read for the async routes."""
     with pool.connection() as conn:
         return last_runs(conn, [rule_id]).get(rule_id)
+
+
+async def _last_run_async(request: Request, rule_id: str) -> dict[str, Any] | None:
+    """Pooled read behind the db slot. The rule file is already written by now, so a busy pool must not
+    turn the request into a 500: the run summary is just left out."""
+    try:
+        async with db_slot(request.app):
+            return await to_thread.run_sync(_last_run_of, request.app.state.pool, rule_id)
+    except db.PoolTimeoutError:
+        return None
 
 
 def rule_item(
@@ -135,7 +146,7 @@ async def put_rule(rule_id: RuleId, request: Request):
         raise ApiError(
             422, "RULE_INVALID", INVALID_MESSAGE, {"error": exc.message, "line": exc.line}
         ) from None
-    last_run = await to_thread.run_sync(_last_run_of, request.app.state.pool, rule.id)
+    last_run = await _last_run_async(request, rule.id)
     return JSONResponse(
         {"rule": rule_item(request, rule, text, last_run)}, status_code=201 if created else 200
     )
@@ -159,5 +170,5 @@ async def toggle_rule(rule_id: RuleId, request: Request):
         raise not_found("Regla") from None
     except RuleError:
         raise ApiError(409, "RULE_INVALID_FILE", INVALID_FILE_MESSAGE) from None
-    last_run = await to_thread.run_sync(_last_run_of, request.app.state.pool, rule_id)
+    last_run = await _last_run_async(request, rule_id)
     return {"rule": rule_item(request, updated, store.current.sources.get(rule_id, ""), last_run)}

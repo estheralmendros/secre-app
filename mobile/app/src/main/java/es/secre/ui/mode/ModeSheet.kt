@@ -17,6 +17,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalResources
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,11 +60,15 @@ fun ModeSheet(graph: AppGraph, onDismiss: () -> Unit) {
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = LocalSnackbarHost.current
-    val cappedText = stringResource(R.string.mode_capped, state.maxHours)
+    val resources = LocalResources.current
     LaunchedEffect(vm) {
         vm.events.collect { event ->
-            if (event is ModeEvent.Applied && event.capped) snackbar.showSnackbar(cappedText)
+            // Close first: showSnackbar suspends until the snackbar goes away, and it must outlive the sheet.
             onDismiss()
+            if (event is ModeEvent.Applied && event.capped) {
+                val text = resources.getString(R.string.mode_capped, event.maxHours)
+                graph.scope.launch { snackbar.showSnackbar(text) }
+            }
         }
     }
     SecreSheet(onDismiss) {
@@ -152,19 +158,19 @@ private fun ModeRadioRow(row: ModeRowUi, selected: Boolean, onClick: () -> Unit)
         )
         Column(Modifier.weight(1f)) {
             Text(row.name, style = SecreType.body.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface)
-            Text(priorityText(row.priority), style = SecreType.bodySmall, color = colors.onSurfaceVariant)
+            priorityText(row.priority)?.let { Text(it, style = SecreType.bodySmall, color = colors.onSurfaceVariant) }
         }
     }
 }
 
 @Composable
-private fun priorityText(p: ModePriority): String = when (p) {
+private fun priorityText(p: ModePriority): String? = when (p) {
     ModePriority.ALL -> stringResource(R.string.mode_priority_all)
     ModePriority.ALMOST_ALL -> stringResource(R.string.mode_priority_almost_all)
     ModePriority.NORMAL_UP -> stringResource(R.string.mode_priority_normal)
     ModePriority.IMPORTANT_ONLY -> stringResource(R.string.mode_priority_important)
     ModePriority.URGENT_ONLY -> stringResource(R.string.mode_priority_urgent)
-    ModePriority.UNKNOWN -> ""
+    ModePriority.UNKNOWN -> null
 }
 
 /** 48 dp touch target around a 36 dp pill. */

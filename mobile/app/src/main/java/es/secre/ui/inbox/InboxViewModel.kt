@@ -11,6 +11,8 @@ import es.secre.core.live.RefreshRegistration
 import es.secre.core.live.Topic
 import es.secre.domain.CountLabels
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
+import es.secre.ui.common.loadError
 import es.secre.ui.common.toLoadError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -45,6 +47,8 @@ data class InboxUiState(
     val error: LoadError? = null,
     val emails: List<EmailItem> = emptyList(),
     val loadingMore: Boolean = false,
+    /** The last page request failed: the screen offers "Reintentar". */
+    val loadMoreFailed: Boolean = false,
     val sheet: SheetUi? = null,
     /** Public domain waiting for the "Silenciar dominio" confirmation. */
     val confirmDomain: String? = null,
@@ -67,10 +71,10 @@ class InboxViewModel(
     private var counts: LevelCounts? = null
     private var emails: List<EmailItem> = emptyList()
     private var nextBefore: Long? = null
-    private var pages = 0
     private var loaded = false
     private var loading = true
     private var loadingMore = false
+    private var loadMoreFailed = false
     private var error: LoadError? = null
     private var sheet: SheetUi? = null
     private var confirmDomain: String? = null
@@ -140,6 +144,7 @@ class InboxViewModel(
             val next = nextBefore ?: return
             if (!loaded || loadingMore || index < emails.size - LOAD_MORE_DISTANCE) return
             loadingMore = true
+            loadMoreFailed = false
             gen = generation
             level = segment
             before = next
@@ -150,11 +155,11 @@ class InboxViewModel(
             synchronized(lock) {
                 if (gen != generation) return@launch
                 loadingMore = false
+                loadMoreFailed = result.isFailure
                 result.onSuccess { page ->
                     val known = emails.mapTo(HashSet()) { it.id }
                     emails = emails + page.emails.filter { it.id !in known }
                     nextBefore = page.nextBeforeId
-                    pages++
                     counts = page.counts
                 }
                 publish()
@@ -162,6 +167,9 @@ class InboxViewModel(
             result.exceptionOrNull()?.let { channel.trySend(InboxEvent.Failed(it.loadError())) }
         }
     }
+
+    /** "Reintentar" under a failed page. */
+    fun retryLoadMore() = onVisibleIndex(Int.MAX_VALUE)
 
     private suspend fun loadFirst(gen: Int, level: Level) {
         val result = attempt { data.page(level, null, PAGE_SIZE) }
@@ -172,7 +180,6 @@ class InboxViewModel(
                 emails = page.emails
                 nextBefore = page.nextBeforeId
                 counts = page.counts
-                pages = 1
                 loaded = true
                 error = null
             }.onFailure { if (!loaded) error = it.loadError() }
@@ -180,37 +187,34 @@ class InboxViewModel(
         }
     }
 
-    /** Topic reload: re-fetches as many pages as are loaded; throws on failure so the coordinator marks it stale. */
+    /**
+     * Topic reload: one request, whatever the number of loaded pages. The fresh first page is merged by id (rows
+     * inside its range are replaced or dropped, older loaded pages stay); if it does not reach the loaded rows
+     * the list restarts from it. Throws on failure so the coordinator marks the topic stale.
+     */
     private suspend fun reload() {
         val gen: Int
         val level: Level
-        val wanted: Int
         val isLoaded: Boolean
         synchronized(lock) {
             gen = generation
             level = segment
-            wanted = pages
             isLoaded = loaded
         }
         if (!isLoaded) {
             loadFirst(gen, level)
             return
         }
-        val fetched = mutableListOf<EmailItem>()
-        var before: Long? = null
-        var latest: LevelCounts? = null
-        for (i in 0 until wanted) {
-            val page = data.page(level, before, PAGE_SIZE)
-            fetched += page.emails
-            before = page.nextBeforeId
-            latest = page.counts
-            if (before == null) break
-        }
+        val fresh = data.page(level, null, PAGE_SIZE)
         synchronized(lock) {
             if (gen != generation) return
-            emails = fetched.distinctBy { it.id }
-            nextBefore = before
-            counts = latest
+            val oldestFresh = fresh.emails.lastOrNull()?.id
+            val newestLoaded = emails.firstOrNull()?.id
+            val overlaps = oldestFresh == null || newestLoaded == null || oldestFresh <= newestLoaded
+            val kept = if (oldestFresh == null || !overlaps || fresh.nextBeforeId == null) emptyList() else emails.filter { it.id < oldestFresh }
+            emails = fresh.emails + kept
+            if (kept.isEmpty()) nextBefore = fresh.nextBeforeId
+            counts = fresh.counts
             publish()
         }
     }
@@ -218,10 +222,10 @@ class InboxViewModel(
     private fun resetList() {
         emails = emptyList()
         nextBefore = null
-        pages = 0
         loaded = false
         loading = true
         loadingMore = false
+        loadMoreFailed = false
         error = null
     }
 
@@ -311,15 +315,7 @@ class InboxViewModel(
 
     // --- plumbing ---
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
-    private fun Throwable.loadError(): LoadError = (this as? ApiException)?.error?.toLoadError() ?: LoadError.Unexpected
 
     /** Caller holds [lock]. */
     private fun publish() {
@@ -333,6 +329,7 @@ class InboxViewModel(
         error = error,
         emails = emails,
         loadingMore = loadingMore,
+        loadMoreFailed = loadMoreFailed,
         sheet = sheet,
         confirmDomain = confirmDomain,
     )

@@ -1,9 +1,12 @@
 package es.secre.ui.lists
 
+import es.secre.R
+import es.secre.ui.common.UiText
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
 import es.secre.core.api.ListChangeResult
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.nav.LISTS_TAB_PATTERNS
 import es.secre.ui.common.LoadError
@@ -29,6 +32,8 @@ class ListsViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
 
     @After fun tearDown() = Dispatchers.resetMain()
+
+    private fun withCount(name: Int, n: Int) = UiText.Res(R.string.lists_tab_with_count, UiText.Res(name), n)
 
     private class FakeData : ListsData {
         val store = mutableMapOf(
@@ -59,15 +64,6 @@ class ListsViewModelTest {
         }
     }
 
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
-    }
-
     private val registration = FakeRegistration()
     private var registered: Map<Topic, suspend () -> Unit> = emptyMap()
 
@@ -84,13 +80,13 @@ class ListsViewModelTest {
         advanceUntilIdle()
         val s = vm.state.value
         assertFalse(s.loading)
-        assertEquals(listOf("VIP · 2", "Silenciados · 3", "Patrones · 1"), s.labels)
+        assertEquals(listOf(withCount(R.string.lists_tab_vip, 2), withCount(R.string.lists_tab_muted, 3), withCount(R.string.lists_tab_patterns, 1)), s.labels)
         assertEquals(ListKind.VIP, s.tab)
         assertEquals(listOf("ana@ruiz.es", "bea@ruiz.es"), s.rows.map { it.value })
     }
 
     @Test fun labelsHaveNoCountsBeforeTheFirstResponse() = runTest {
-        assertEquals(listOf("VIP", "Silenciados", "Patrones"), vm(FakeData()).state.value.labels)
+        assertEquals(listOf(UiText.Res(R.string.lists_tab_vip), UiText.Res(R.string.lists_tab_muted), UiText.Res(R.string.lists_tab_patterns)), vm(FakeData()).state.value.labels)
     }
 
     @Test fun routeTabOpensPatterns() = runTest {
@@ -138,7 +134,7 @@ class ListsViewModelTest {
         assertEquals(listOf(QuickActions.ListChange("vip", listOf("cris@ruiz.es"), emptyList())), data.changes)
         assertEquals("", vm.state.value.input)
         assertEquals(3, vm.state.value.rows.size)
-        assertEquals("VIP · 3", vm.state.value.labels[0])
+        assertEquals(withCount(R.string.lists_tab_vip, 3), vm.state.value.labels[0])
     }
 
     @Test fun clientValidationBlocksTheRequestAndEditingClearsTheError() = runTest {

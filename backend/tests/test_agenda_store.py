@@ -57,11 +57,11 @@ def at(h):
 
 def test_resync_updates_in_place_and_deletes_missing(conn):
     a, b, c = ev("a", at(9)), ev("b", at(10)), ev("c", at(11))
-    assert replace(conn, "primary", [a, b, c]) == 3
+    assert replace(conn, "primary", [a, b, c]) is True
     first = rows(conn)
     later = NOW + dt.timedelta(minutes=10)
     a2 = ev("a", at(10))
-    assert replace(conn, "primary", [a2, c], now=later) == 2
+    assert replace(conn, "primary", [a2, c], now=later) is True
     second = rows(conn)
     assert set(second) == {"a", "c"}
     assert second["a"]["id"] == first["a"]["id"]
@@ -351,3 +351,13 @@ def test_next_meeting_returns_the_related_emails(conn):
     item, related = store.next_meeting(conn, ["primary"], h(9))
     assert [r.subject for r in related] == ["cifras"]
     assert related == store.related_for(conn, item.attendees, item.organizer, item.title, h(9))
+
+
+def test_identical_resync_reports_no_change_but_refreshes_synced_at(conn):
+    events = [ev("a", at(9)), ev("b", at(10))]
+    assert replace(conn, "primary", events) is True
+    later = NOW + dt.timedelta(minutes=10)
+    assert replace(conn, "primary", events, now=later) is False
+    assert {r["synced_at"] for r in rows(conn).values()} == {"2026-12-09T07:10:00Z"}
+    assert replace(conn, "primary", [events[0]], now=later) is True  # b deleted
+    assert replace(conn, "primary", [ev("a", at(9), title="new")], now=later) is True

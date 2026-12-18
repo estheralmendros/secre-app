@@ -69,6 +69,12 @@ class ContrastTest {
     }
 
     @Test
+    fun disabledButtonsKeepReadableText() = forEachPalette { n, c ->
+        // D15: a disabled PillButton is a chip with secondary text; a disabled TextAction is secondary text on its surface.
+        check(4.5, Triple("$n onSurfaceVariant/surfaceChip", c.onSurfaceVariant, c.surfaceChip))
+    }
+
+    @Test
     fun switchThumbOnTrackMeetsNonTextContrast() = forEachPalette { n, c ->
         check(3.0, Triple("$n switchThumbOff/switchTrackOff", c.switchThumbOff, c.switchTrackOff))
     }

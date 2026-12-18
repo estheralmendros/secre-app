@@ -1,7 +1,9 @@
 package es.secre.ui.email
 
+import es.secre.R
 import es.secre.core.api.EmailFull
 import es.secre.core.time.ClockTimes
+import es.secre.ui.common.UiText
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -42,22 +44,22 @@ class EmailDetailPresenterTest {
     }
 
     @Test fun receivedIsMadridLongDate() {
-        assertEquals("miércoles 16 dic 2026, 8:12", field(mail(), FieldKind.RECEIVED)?.value)
+        assertEquals(UiText.Raw("miércoles 16 dic 2026, 8:12"), field(mail(), FieldKind.RECEIVED)?.value)
     }
 
     @Test fun accountRow() {
-        assertEquals("personal", field(mail(), FieldKind.ACCOUNT)?.value)
+        assertEquals(UiText.Raw("personal"), field(mail(), FieldKind.ACCOUNT)?.value)
     }
 
     @Test fun classificationWithReasonChip() {
         val vip = field(mail(), FieldKind.CLASS)!!
-        assertEquals("VIP", vip.value)
+        assertEquals(UiText.Res(R.string.email_level_vip), vip.value)
         assertEquals(listOf("Lista VIP"), vip.chips)
         val noise = field(mail(level = "noise", reason = "muted"), FieldKind.CLASS)!!
-        assertEquals("Ruido", noise.value)
+        assertEquals(UiText.Res(R.string.email_level_noise), noise.value)
         assertEquals(listOf("Silenciado"), noise.chips)
         val normal = field(mail(level = "normal", reason = "default"), FieldKind.CLASS)!!
-        assertEquals("Normal", normal.value)
+        assertEquals(UiText.Res(R.string.email_level_normal), normal.value)
         assertEquals(emptyList<String>(), normal.chips)
     }
 
@@ -67,30 +69,30 @@ class EmailDetailPresenterTest {
     }
 
     @Test fun stateVariants() {
-        assertEquals("En la bandeja de entrada", field(mail(), FieldKind.STATE)?.value)
+        assertEquals(UiText.Res(R.string.email_state_inbox), field(mail(), FieldKind.STATE)?.value)
         val at = Instant.parse("2026-12-16T09:00:00Z")
-        assertEquals("Archivado el 16 dic", field(mail(archivedAt = at), FieldKind.STATE)?.value)
-        assertEquals("Movido a Facturas el 16 dic", field(mail(archivedAt = at, folder = "Facturas"), FieldKind.STATE)?.value)
+        assertEquals(UiText.Res(R.string.email_state_archived, "16 dic"), field(mail(archivedAt = at), FieldKind.STATE)?.value)
+        assertEquals(UiText.Res(R.string.email_state_moved, "Facturas", "16 dic"), field(mail(archivedAt = at, folder = "Facturas"), FieldKind.STATE)?.value)
     }
 
     @Test fun stateDateCarriesTheYearWhenNotCurrent() {
         val old = Instant.parse("2025-03-02T09:00:00Z")
-        assertEquals("Archivado el 2 mar 2025", field(mail(archivedAt = old), FieldKind.STATE)?.value)
+        assertEquals(UiText.Res(R.string.email_state_archived, "2 mar 2025"), field(mail(archivedAt = old), FieldKind.STATE)?.value)
     }
 
     @Test fun digestVariants() {
         assertNull(field(mail(), FieldKind.DIGEST))
         val at = Instant.parse("2026-12-16T09:00:00Z")
-        assertEquals("Pendiente del próximo resumen", field(mail(digestAt = at), FieldKind.DIGEST)?.value)
+        assertEquals(UiText.Res(R.string.email_digest_pending), field(mail(digestAt = at), FieldKind.DIGEST)?.value)
         assertEquals(
-            "Incluido en el resumen del 17 dic",
+            UiText.Res(R.string.email_digest_included, "17 dic"),
             field(mail(digestAt = at, digestedAt = Instant.parse("2026-12-17T07:00:00Z")), FieldKind.DIGEST)?.value,
         )
     }
 
     @Test fun duplicateRow() {
         assertNull(field(mail(), FieldKind.DUPLICATE))
-        assertEquals("Duplicado de otro correo", field(mail(duplicateOf = 7), FieldKind.DUPLICATE)?.value)
+        assertEquals(UiText.Res(R.string.email_duplicate), field(mail(duplicateOf = 7), FieldKind.DUPLICATE)?.value)
     }
 
     @Test fun fieldOrder() {

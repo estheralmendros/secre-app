@@ -21,6 +21,14 @@ def load_triage_lists(conn: sqlite3.Connection) -> TriageLists:
     return TriageLists.from_values(values["vip"], values["muted"], values["patterns"])
 
 
+def vip_muted_values(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Raw ``vip`` / ``muted`` list values, sorted, for per-email matching."""
+    values: dict[str, list[str]] = {"vip": [], "muted": []}
+    for row in conn.execute("SELECT name, value FROM lists WHERE name IN ('vip', 'muted') ORDER BY value"):
+        values[row["name"]].append(row["value"])
+    return values
+
+
 def get_sync_state(conn: sqlite3.Connection, account: str, folder: str) -> tuple[int, int] | None:
     """``(uidvalidity, last_uid)`` or None."""
     row = conn.execute(

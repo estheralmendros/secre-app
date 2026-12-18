@@ -1,5 +1,8 @@
 package es.secre.ui.editor
 
+import androidx.annotation.StringRes
+import es.secre.R
+
 /** Why an id typed for a new rule is refused. */
 enum class IdProblem { EMPTY, FORMAT, EXISTS, RESERVED }
 
@@ -17,14 +20,15 @@ object RuleIds {
     }
 
     fun isValidFormat(id: String): Boolean = PATTERN.matches(id)
+}
 
-    /** Spanish message of [problem]; null for none and for [IdProblem.EMPTY] (nothing typed yet is not an error). */
-    fun message(problem: IdProblem?): String? = when (problem) {
-        IdProblem.FORMAT -> "Solo minúsculas, números y guiones; hasta 64 caracteres"
-        IdProblem.EXISTS -> "Ya existe una regla con ese id"
-        IdProblem.RESERVED -> "Ese id está reservado"
-        IdProblem.EMPTY, null -> null
-    }
+/** String resource of the message under the id field; null for none and for [IdProblem.EMPTY] (nothing typed yet is no error). */
+@StringRes
+fun IdProblem?.messageRes(): Int? = when (this) {
+    IdProblem.FORMAT -> R.string.editor_id_error_format
+    IdProblem.EXISTS -> R.string.editor_id_error_exists
+    IdProblem.RESERVED -> R.string.editor_id_error_reserved
+    IdProblem.EMPTY, null -> null
 }
 
 object RuleTemplate {
@@ -58,9 +62,12 @@ object RuleSize {
     const val MAX_BYTES = 64 * 1024
 
     /** Size is only shown from 90 % of the limit. */
-    private const val NEAR_BYTES = MAX_BYTES / 10 * 9
+    const val NEAR_BYTES = MAX_BYTES / 10 * 9
 
     fun bytes(text: String): Int = text.toByteArray(Charsets.UTF_8).size
+
+    /** A UTF-16 unit is at most 3 UTF-8 bytes, so shorter texts cannot be near the limit: skip encoding them. */
+    fun bytesIfNearLimit(text: String): Int = if (text.length * 3 >= NEAR_BYTES) bytes(text) else 0
     fun nearLimit(bytes: Int): Boolean = bytes >= NEAR_BYTES
     fun tooLarge(bytes: Int): Boolean = bytes > MAX_BYTES
 }

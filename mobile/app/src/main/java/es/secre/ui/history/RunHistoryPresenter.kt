@@ -1,9 +1,11 @@
 package es.secre.ui.history
 
+import es.secre.R
 import es.secre.core.api.RunItem
 import es.secre.core.time.ClockTimes
 import es.secre.domain.RunPhraser
 import es.secre.domain.Tone
+import es.secre.ui.common.UiText
 import java.time.Clock
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
@@ -11,15 +13,15 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-data class BadgeUi(val label: String, val tone: Tone)
+data class BadgeUi(val label: UiText, val tone: Tone)
 
-data class ActionLineUi(val action: String, val status: String, val error: String?)
+data class ActionLineUi(val action: String, val status: UiText, val error: String?)
 
 data class RunExpandedUi(
-    val eventLine: String,
+    val eventLine: UiText,
     val actions: List<ActionLineUi>,
     val error: String?,
-    val skippedBy: String?,
+    val skippedBy: UiText?,
 )
 
 data class RunRowUi(
@@ -29,24 +31,24 @@ data class RunRowUi(
     val ruleTitle: String,
     val badge: BadgeUi,
     val late: Boolean,
-    val suppressedLine: String?,
+    val suppressedLine: UiText?,
     val expanded: RunExpandedUi,
 )
 
 data class DayGroupUi(val label: String, val rows: List<RunRowUi>)
 
-/** Pure text and models of Historial (prd4 section 5). Spanish copy lives here like in the other presenters. */
+/** Pure text and models of Historial (prd4 section 5). Copy is returned as [UiText] (resource ids + args); the run phrase itself is `RunPhraser`. */
 class RunHistoryPresenter(clock: Clock) {
     private val times = ClockTimes(clock)
 
     fun badge(status: String): BadgeUi = when (status) {
-        "ok" -> BadgeUi("Hecho", Tone.MINT)
-        "error" -> BadgeUi("Falló", Tone.PEACH)
-        "dry_run" -> BadgeUi("En prueba", Tone.SKY)
-        "no_match" -> BadgeUi("No se aplicó", Tone.CHIP)
-        "skipped" -> BadgeUi("Omitida", Tone.CHIP)
-        "running" -> BadgeUi("En curso", Tone.LILAC)
-        else -> BadgeUi(status, Tone.CHIP)
+        "ok" -> BadgeUi(UiText.Res(R.string.history_badge_ok), Tone.MINT)
+        "error" -> BadgeUi(UiText.Res(R.string.history_badge_error), Tone.PEACH)
+        "dry_run" -> BadgeUi(UiText.Res(R.string.history_badge_dry_run), Tone.SKY)
+        "no_match" -> BadgeUi(UiText.Res(R.string.history_badge_no_match), Tone.CHIP)
+        "skipped" -> BadgeUi(UiText.Res(R.string.history_badge_skipped), Tone.CHIP)
+        "running" -> BadgeUi(UiText.Res(R.string.history_badge_running), Tone.LILAC)
+        else -> BadgeUi(UiText.Raw(status), Tone.CHIP)
     }
 
     fun row(run: RunItem, titles: Map<String, String>, modes: Map<String, String>): RunRowUi {
@@ -61,13 +63,13 @@ class RunHistoryPresenter(clock: Clock) {
             late = run.late,
             suppressedLine = suppressed?.let {
                 val mode = it.str("suppressed_mode")?.let { m -> modes[m] ?: modes[m.lowercase()] ?: m }
-                "Silenciado por el modo ${mode ?: "actual"}"
+                if (mode != null) UiText.Res(R.string.history_suppressed_by_mode, mode) else UiText.Res(R.string.history_suppressed_by_current)
             },
             expanded = RunExpandedUi(
                 eventLine = eventLine(run),
                 actions = entries.map(::actionLine),
                 error = run.error,
-                skippedBy = run.skippedBy?.let { "Tuvo prioridad «${titles[it] ?: it}»" },
+                skippedBy = run.skippedBy?.let { UiText.Res(R.string.history_skipped_by, titles[it] ?: it) },
             ),
         )
     }
@@ -83,10 +85,10 @@ class RunHistoryPresenter(clock: Clock) {
         return out.map { DayGroupUi(it.first, it.second) }
     }
 
-    private fun eventLine(run: RunItem): String {
-        val type = run.event.str("type") ?: "evento"
+    private fun eventLine(run: RunItem): UiText {
+        val type: Any = run.event.str("type") ?: UiText.Res(R.string.history_event_default_type)
         val at = run.event.str("ts")?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: run.ts
-        return "$type · ${times.longLabel(at)}"
+        return UiText.Res(R.string.history_event_line, type, times.longLabel(at))
     }
 
     private fun entries(run: RunItem): List<JsonObject> =
@@ -94,12 +96,13 @@ class RunHistoryPresenter(clock: Clock) {
 
     private fun actionLine(entry: JsonObject): ActionLineUi {
         val status = when {
-            entry.bool("suppressed") -> "silenciada"
+            entry.bool("suppressed") -> UiText.Res(R.string.history_action_suppressed)
             else -> when (val s = entry.str("status")) {
-                "ok" -> "hecha"
-                "would_run" -> "habría hecho"
-                "error" -> "falló"
-                else -> s ?: "—"
+                "ok" -> UiText.Res(R.string.history_action_done)
+                "would_run" -> UiText.Res(R.string.history_action_would_run)
+                "error" -> UiText.Res(R.string.history_action_failed)
+                null -> UiText.Res(R.string.history_action_unknown)
+                else -> UiText.Raw(s)
             }
         }
         return ActionLineUi(entry.str("action") ?: "?", status, entry.str("error"))

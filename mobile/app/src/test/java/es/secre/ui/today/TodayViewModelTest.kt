@@ -10,6 +10,7 @@ import es.secre.core.api.EmailItem
 import es.secre.core.api.InboxPage
 import es.secre.core.api.RelatedEmail
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.domain.TodaySummary
 import es.secre.ui.common.LoadError
@@ -54,15 +55,6 @@ class TodayViewModelTest {
         override suspend fun today(): CalendarToday = today.also { calls += "today" }.invoke()
         override suspend fun vip(): InboxPage = vip.also { calls += "vip" }.invoke()
         override suspend fun context(): ContextDto = context.also { calls += "context" }.invoke()
-    }
-
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
     }
 
     private val registration = FakeRegistration()

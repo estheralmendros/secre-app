@@ -22,12 +22,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
-/** What the editor reads and writes; a seam so the ViewModel is tested without HTTP. */
-interface RuleEditorData {
-    suspend fun rules(): RulesPage
-    suspend fun put(id: String, yaml: String): RulePut
-}
-
 /** Why the last save did not work (or what an invalid file reported when it was opened). */
 sealed interface EditorError {
     /** 422 RULE_INVALID: [detail] is the parser's English message. */
@@ -53,7 +47,6 @@ data class RuleEditorUiState(
     val ruleId: String = "",
     val idText: String = "",
     val idProblem: IdProblem? = null,
-    val idMessage: String? = null,
     val text: String = "",
     val bytes: Int = 0,
     val showSize: Boolean = false,
@@ -208,7 +201,7 @@ class RuleEditorViewModel(
                 Result.failure(e)
             }
             synchronized(lock) {
-                val failure = result.exceptionOrNull() as ApiException?
+                val failure = result.exceptionOrNull() as? ApiException
                 if (failure == null) {
                     baseSource = text
                     _state.value = recompute(_state.value.copy(saving = false, error = null, highlightLine = null, piBanner = false))
@@ -281,14 +274,13 @@ class RuleEditorViewModel(
 
     /** Derived fields from the primary ones. Caller holds [lock]. */
     private fun recompute(s: RuleEditorUiState): RuleEditorUiState {
-        val bytes = RuleSize.bytes(s.text)
+        val bytes = RuleSize.bytesIfNearLimit(s.text)
         val problem = if (isNew) RuleIds.check(s.idText, existing) else null
         val tooLarge = RuleSize.tooLarge(bytes)
         val dirty = if (isNew) s.idText.isNotEmpty() || textEdited else s.text != baseSource
         val ready = !s.loading && s.loadError == null && !s.missing && !s.saving
         return s.copy(
             idProblem = problem,
-            idMessage = RuleIds.message(problem),
             bytes = bytes,
             showSize = RuleSize.nearLimit(bytes),
             tooLarge = tooLarge,

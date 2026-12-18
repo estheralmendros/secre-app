@@ -220,6 +220,29 @@ class SearchViewModelTest {
         assertEquals(3, data.calls.size)
     }
 
+    @Test fun aFailedPageShowsRetryAndTheRetryLoadsIt() = runTest {
+        var fail = false
+        val data = FakeData().apply {
+            respond = { c ->
+                if (c.offset == 0) SearchPage(hits = docs(1..20), hasMore = true)
+                else if (fail) throw ApiException(ApiError.Unreachable)
+                else SearchPage(hits = docs(21..25), hasMore = false)
+            }
+        }
+        val vm = vm(data)
+        vm.onQueryChange("hola")
+        advanceUntilIdle()
+        fail = true
+        vm.onVisibleIndex(16)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loadMoreFailed)
+        fail = false
+        vm.retryLoadMore()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loadMoreFailed)
+        assertEquals(25, vm.state.value.hits.size)
+    }
+
     @Test fun noHitsMarksSearchedWithTheQuery() = runTest {
         val vm = vm(FakeData())
         vm.onQueryChange("  zzz ")

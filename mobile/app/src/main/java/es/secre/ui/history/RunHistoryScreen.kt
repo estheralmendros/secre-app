@@ -48,6 +48,7 @@ import es.secre.ui.components.RuleSwitch
 import es.secre.ui.components.SecondaryHeader
 import es.secre.ui.components.SecreIcon
 import es.secre.ui.components.SecreSheet
+import es.secre.ui.components.TextAction
 import es.secre.ui.components.StateBox
 import es.secre.ui.components.StateKind
 import es.secre.ui.components.colors
@@ -138,6 +139,10 @@ private fun HistoryContent(state: RunHistoryUiState, vm: RunHistoryViewModel, on
                             )
                         } else if (state.loadingMore) {
                             StateBox(StateKind.Loading, stringResource(R.string.history_loading))
+                        } else if (state.loadMoreFailed) {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextAction(stringResource(R.string.load_retry), vm::loadMore)
+                            }
                         }
                     }
                 }
@@ -225,10 +230,10 @@ private fun RunRow(row: RunRowUi, expanded: Boolean, onToggle: () -> Unit) {
                         maxLines = 1,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    Badge(row.badge.label, container = badge.container, content = badge.content)
+                    Badge(row.badge.label.text(), container = badge.container, content = badge.content)
                     if (row.late) Badge(stringResource(R.string.history_late), container = colors.surfaceChip, content = colors.onSurfaceVariant)
                 }
-                row.suppressedLine?.let { Text(it, style = SecreType.bodySmall, color = colors.onSurfaceVariant) }
+                row.suppressedLine?.let { Text(it.text(), style = SecreType.bodySmall, color = colors.onSurfaceVariant) }
                 if (expanded) Expanded(row.expanded)
             }
         }
@@ -241,7 +246,7 @@ private fun Expanded(details: RunExpandedUi) {
     val mono = SecreType.bodySmall.copy(fontFamily = FontFamily.Monospace)
     Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            "${stringResource(R.string.history_event_label)}: ${details.eventLine}",
+            "${stringResource(R.string.history_event_label)}: ${details.eventLine.text()}",
             style = SecreType.bodySmall,
             color = colors.onSurface,
         )
@@ -250,12 +255,12 @@ private fun Expanded(details: RunExpandedUi) {
         }
         details.actions.forEach { action ->
             Column {
-                Text("${action.action} · ${action.status}", style = SecreType.bodySmall, color = colors.onSurface)
+                Text(stringResource(R.string.history_action_line, action.action, action.status.text()), style = SecreType.bodySmall, color = colors.onSurface)
                 action.error?.let { Text(it, style = mono, color = colors.onSurface) }
             }
         }
         details.error?.let { Text(it, style = mono, color = colors.onSurface) }
-        details.skippedBy?.let { Text(it, style = SecreType.bodySmall, color = colors.onSurface) }
+        details.skippedBy?.let { Text(it.text(), style = SecreType.bodySmall, color = colors.onSurface) }
     }
 }
 

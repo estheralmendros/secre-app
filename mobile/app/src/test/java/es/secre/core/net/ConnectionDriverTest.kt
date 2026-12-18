@@ -1,8 +1,5 @@
 package es.secre.core.net
 
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +20,7 @@ class ConnectionDriverTest {
 
     private fun TestScopeDriver(scope: kotlinx.coroutines.CoroutineScope) = ConnectionDriver(
         scope,
-        ConnectionMonitor(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)),
+        ConnectionMonitor(),
         probe = { probes++; results.removeFirstOrNull() ?: HealthResult.Ok },
         network = network,
         foreground = foreground,

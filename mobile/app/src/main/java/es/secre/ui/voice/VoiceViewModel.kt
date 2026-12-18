@@ -1,5 +1,6 @@
 package es.secre.ui.voice
 
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.secre.core.api.ApiException
@@ -117,7 +118,8 @@ class VoiceViewModel(
 
     override fun onCleared() = release()
 
-    fun release() {
+    @VisibleForTesting
+    internal fun release() {
         dictation.stop()
         channel.close()
     }

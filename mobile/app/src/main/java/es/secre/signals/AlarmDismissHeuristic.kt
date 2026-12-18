@@ -55,13 +55,18 @@ class AlarmDismissHeuristic(
         if (prev != null && now.isAfter(prev + window)) return Result(memory.copy(tracked = next, original = null), null)
         // 8. No previous alarm.
         if (prev == null) return Result(memory.copy(tracked = next), null)
-        return Result(memory, null)
+        return Result(memory.copy(tracked = next, original = null), null)
     }
 
-    /** Boot / app start: re-learns the current next alarm and never sends. */
+    /**
+     * Boot / app start: re-learns the current next alarm and never sends. While the tracked alarm has just rung
+     * (`tracked <= now <= tracked + window`) it is kept, so a cold start by the alarm broadcast cannot lose the dismissal.
+     */
     fun onRefresh(memory: AlarmMemory, now: Instant, next: Instant?): AlarmMemory {
         val original = memory.original?.takeIf { !now.isAfter(it + window.multipliedBy(2)) }
-        return memory.copy(tracked = next, original = original)
+        val prev = memory.tracked
+        val justRang = prev != null && !prev.isAfter(now) && !now.isAfter(prev + window)
+        return memory.copy(tracked = if (justRang) prev else next, original = original)
     }
 
     // Every match counts as sent-for-key (sentAt slides); the signal itself goes out once per alarm.

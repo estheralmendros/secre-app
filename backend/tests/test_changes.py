@@ -160,3 +160,34 @@ def test_touch_from_looks_up_the_feed_and_tolerates_its_absence():
 
     touch_from({"changes": Spy()}, "inbox", "runs")
     assert seen == [("inbox", "runs")]
+
+
+def test_drain_waits_for_an_inflight_broadcast_and_cancels_stragglers():
+    class SlowHub(FakeHub):
+        async def broadcast(self, message: dict) -> None:
+            await asyncio.sleep(0.1)
+            await super().broadcast(message)
+
+    class StuckHub(FakeHub):
+        async def broadcast(self, message: dict) -> None:
+            await asyncio.sleep(60)
+
+    async def main():
+        hub = SlowHub()
+        feed = ChangeFeed(hub, lambda: NOW, window_s=0.01)
+        feed.bind_loop(asyncio.get_running_loop())
+        feed.touch("inbox")
+        await asyncio.sleep(0.05)  # flushed, broadcast still running
+        await feed.drain()
+        assert [m["topics"] for m in hub.messages] == [["inbox"]]
+        assert not feed._tasks
+
+        stuck = ChangeFeed(StuckHub(), lambda: NOW, window_s=0.01)
+        stuck.bind_loop(asyncio.get_running_loop())
+        stuck.touch("lists")
+        await asyncio.sleep(0.05)
+        await stuck.drain(timeout=0.05)
+        await asyncio.sleep(0)
+        assert not stuck._tasks
+
+    run(main())

@@ -101,8 +101,7 @@ def _body(request: Request, conn: sqlite3.Connection, now: dt.datetime) -> dict[
             for m in config.modes.values()
         ],
         "networks": [
-            {"ssid": n.ssid, "name": n.name, "location": n.location}
-            for n in config_file.current.networks.values()
+            {"ssid": n.ssid, "name": n.name, "location": n.location} for n in config.networks.values()
         ],
         "places": sorted(config.places),
         "override_max_hours": int(config.override_max.total_seconds() // 3600),

@@ -102,7 +102,7 @@ private fun Note(text: String) {
 
 @DrawableRes
 fun QuickKind.iconRes(): Int = when (this) {
-    QuickKind.VIP_ADD, QuickKind.VIP_REMOVE -> R.drawable.ic_star
+    QuickKind.VIP_ADD, QuickKind.VIP_REMOVE -> R.drawable.ic_vip
     QuickKind.MUTE_ADDRESS, QuickKind.MUTE_DOMAIN -> R.drawable.ic_close
     QuickKind.UNMUTE -> R.drawable.ic_check
 }

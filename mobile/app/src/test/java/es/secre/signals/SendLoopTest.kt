@@ -41,14 +41,13 @@ class SendLoopTest {
         assertEquals(listOf("new"), posted)
     }
 
-    @Test fun stopsOnRetryKeepingOrderAndCountsTheAttempt() = runBlocking {
+    @Test fun stopsOnRetryKeepingOrder() = runBlocking {
         seed(enter("a", "casa", at(11, 0)), exit("b", "casa", at(11, 30)))
         results["a"] = PostResult.Failed(null, null, io = true)
         assertEquals(SendLoopResult.RETRY, loop.run())
         assertEquals(listOf("a"), posted)
         val st = store.snapshot()
         assertEquals(listOf("a", "b"), st.queue.map { it.id })
-        assertEquals(1, st.queue.first().attempts)
         assertEquals(SignalErrors.RETRY, st.lastError)
     }
 
@@ -76,7 +75,7 @@ class SendLoopTest {
         assertEquals(SendLoopResult.DONE, loop.run())
         assertEquals(emptyList<String>(), posted)
         val st = store.snapshot()
-        assertEquals(0, st.queue.single().attempts)
+        assertEquals(1, st.queue.size)
         assertEquals(SignalErrors.NO_VPN, st.lastError)
     }
 

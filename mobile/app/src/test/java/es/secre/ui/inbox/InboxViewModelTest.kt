@@ -12,6 +12,7 @@ import es.secre.core.api.LevelCounts
 import es.secre.core.api.ListChangeResult
 import es.secre.core.api.ListMatch
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
 import kotlinx.coroutines.CompletableDeferred
@@ -55,15 +56,6 @@ class InboxViewModelTest {
             changes += change
             return this.change.invoke(change)
         }
-    }
-
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
     }
 
     private val registration = FakeRegistration()
@@ -207,12 +199,35 @@ class InboxViewModelTest {
         assertEquals(1, vm.state.value.emails.size)
     }
 
+    @Test fun aFailedPageShowsRetryAndTheRetryLoadsIt() = runTest {
+        var fail = false
+        val data = FakeData().apply {
+            page = { _, before ->
+                if (before == null) InboxPage(mails(4L downTo 3L), 3)
+                else if (fail) throw ApiException(ApiError.Unreachable)
+                else InboxPage(mails(2L downTo 1L), null)
+            }
+        }
+        val vm = vm(data)
+        advanceUntilIdle()
+        fail = true
+        vm.onVisibleIndex(1)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.loadMoreFailed)
+        assertEquals(2, vm.state.value.emails.size)
+        fail = false
+        vm.retryLoadMore()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loadMoreFailed)
+        assertEquals(4, vm.state.value.emails.size)
+    }
+
     @Test fun topicsAreInboxAndLists() = runTest {
         vm(FakeData())
         assertEquals(setOf(Topic.INBOX, Topic.LISTS), registered.keys)
     }
 
-    @Test fun refreshReloadsLoadedPagesAndKeepsContentOnFailure() = runTest {
+    @Test fun refreshFetchesOnlyTheFirstPageAndKeepsContentOnFailure() = runTest {
         var calls = 0
         var fail = false
         val data = FakeData().apply {
@@ -232,7 +247,7 @@ class InboxViewModelTest {
         assertEquals(4, vm.state.value.emails.size)
         calls = 0
         registered.getValue(Topic.INBOX)()
-        assertEquals(2, calls)
+        assertEquals(1, calls) // one request per hint, however many pages are loaded
         assertEquals(4, vm.state.value.emails.size)
         fail = true
         var thrown = false
@@ -240,6 +255,29 @@ class InboxViewModelTest {
         assertTrue(thrown)
         assertEquals(4, vm.state.value.emails.size)
         assertNull(vm.state.value.error)
+    }
+
+    @Test fun refreshMergesTheFirstPageByIdAndKeepsOlderLoadedRows() = runTest {
+        val data = FakeData().apply {
+            page = { _, before ->
+                when (before) {
+                    null -> InboxPage(mails(4L downTo 3L), 3)
+                    else -> InboxPage(mails(2L downTo 1L), null)
+                }
+            }
+        }
+        val vm = vm(data)
+        advanceUntilIdle()
+        vm.onVisibleIndex(1)
+        advanceUntilIdle()
+        // mail 5 arrived and mail 4 was archived; the older loaded pages stay, and the end stays reached
+        data.page = { _, _ -> InboxPage(listOf(mail(5), mail(3)), 3) }
+        registered.getValue(Topic.INBOX)()
+        assertEquals(listOf(5L, 3L, 2L, 1L), vm.state.value.emails.map { it.id })
+        data.pageCalls.clear()
+        vm.onVisibleIndex(3)
+        advanceUntilIdle()
+        assertTrue(data.pageCalls.isEmpty())
     }
 
     private fun kotlinx.coroutines.test.TestScope.collect(vm: InboxViewModel, into: MutableList<InboxEvent>) {

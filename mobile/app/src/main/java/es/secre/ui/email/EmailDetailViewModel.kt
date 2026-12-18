@@ -1,5 +1,6 @@
 package es.secre.ui.email
 
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.secre.core.api.ApiError
@@ -9,6 +10,8 @@ import es.secre.core.live.RefreshRegistration
 import es.secre.core.live.Topic
 import es.secre.core.time.ClockTimes
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
+import es.secre.ui.common.loadError
 import es.secre.ui.common.toLoadError
 import es.secre.ui.inbox.InboxEvent
 import es.secre.ui.inbox.QuickActions
@@ -66,7 +69,8 @@ class EmailDetailViewModel(
 
     override fun onCleared() = release()
 
-    fun release() {
+    @VisibleForTesting
+    internal fun release() {
         registration.close()
         channel.close()
     }
@@ -172,15 +176,7 @@ class EmailDetailViewModel(
         attempt { refetch() }
     }
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
-    private fun Throwable.loadError(): LoadError = (this as? ApiException)?.error?.toLoadError() ?: LoadError.Unexpected
 
     private fun update(block: (EmailDetailUiState) -> EmailDetailUiState) = synchronized(lock) {
         current = block(current)

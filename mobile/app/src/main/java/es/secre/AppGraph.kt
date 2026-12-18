@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.util.Log
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import es.secre.core.api.ApiClient
@@ -56,6 +59,7 @@ import es.secre.signals.SignalQueue
 import es.secre.signals.SignalSettings
 import es.secre.ui.components.BannerUi
 import java.time.Clock
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,6 +68,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -148,7 +153,7 @@ class AppGraph(
     /** `related` of the last `calendar/next` (Hoy writes it, "Correos relacionados" reads it). */
     val relatedMemory = es.secre.ui.today.RelatedMemory()
 
-    private val monitor = ConnectionMonitor(clock)
+    private val monitor = ConnectionMonitor()
     private val probe = HealthProbe(http) { tokenStore.paired.value?.serverUrl?.toHttpUrlOrNull() }
     val connection = ConnectionDriver(
         scope = scope,
@@ -182,7 +187,11 @@ class AppGraph(
 
     private var started = false
 
-    /** Registers Wi-Fi/VPN callbacks, geofences, the daily refresh and the alarm memory (app start, permission grants). */
+    /**
+     * Registers Wi-Fi/VPN callbacks, geofences, the daily refresh and the alarm memory. Called on a user app start
+     * (`MainActivity.onCreate`) and on permission grants, boot and update (`SignalBootReceiver`); never from
+     * `Application.onCreate`, which also runs when a receiver cold-starts the process and would overwrite the alarm memory.
+     */
     fun registerSignals() {
         val lifecycle = signals?.lifecycle ?: return
         scope.launch { lifecycle.registerAll() }
@@ -206,6 +215,16 @@ class AppGraph(
                 previous = now
             }
         }
+        // Re-pairing or re-enabling signals lifts a 401 pause and replays the queue.
+        scope.launch {
+            var previous: Boolean? = null
+            combine(isPaired, signalSettings.enabled) { paired, enabled -> paired && enabled }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active && previous == false) signalQueue.onSessionRestored()
+                    previous = active
+                }
+        }
         live.start(combine(foreground, isPaired) { fg, paired -> fg && paired })
     }
 
@@ -214,8 +233,14 @@ class AppGraph(
 
         /** Reads the persisted pairing once (blocking, a few ms) so the start destination is right at first frame. */
         fun create(context: Context): AppGraph {
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val dataStore = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("secre_auth") }
+            val handler = CoroutineExceptionHandler { _, e -> Log.e("AppGraph", "uncaught in app scope: ${e.javaClass.simpleName}", e) }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
+            // DataStore does file I/O: its own IO scope, and a damaged file reads as empty instead of crashing.
+            val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val dataStore = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = ioScope,
+            ) { context.preferencesDataStoreFile("secre_auth") }
             val store = runBlocking { DataStoreTokenStore.load(dataStore, KeystoreTokenCipher()) }
             val http = SecreHttp.create(store, BuildConfig.VERSION_NAME)
             val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -225,7 +250,10 @@ class AppGraph(
                     { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
             }
-            val signals = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("secre_signals") }
+            val signals = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = ioScope,
+            ) { context.preferencesDataStoreFile("secre_signals") }
             val signalStore = DataStoreSignalStore(signals)
             val clock = Clock.systemUTC()
             val settings = DataStoreSignalSettings(signals)

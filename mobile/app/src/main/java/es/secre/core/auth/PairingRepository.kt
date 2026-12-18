@@ -3,6 +3,8 @@ package es.secre.core.auth
 import es.secre.core.api.ApiClient
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
+import java.io.IOException
+import java.security.GeneralSecurityException
 import java.time.Clock
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -22,6 +24,9 @@ sealed interface PairFailure {
 
     /** The Pi answered the health probe but reports a problem; the code was not spent. */
     data object PiUnhealthy : PairFailure
+
+    /** The token was issued but could not be stored encrypted (Keystore or disk failure). */
+    data object StorageFailed : PairFailure
 
     /** 422 on the device name or any other rejection; [message] is shown as-is. */
     data class Rejected(val message: String) : PairFailure
@@ -57,6 +62,10 @@ class PairingRepository(
             return PairOutcome.Paired(pairing)
         } catch (e: ApiException) {
             return PairOutcome.Failed(classify(e.error))
+        } catch (e: GeneralSecurityException) {
+            return PairOutcome.Failed(PairFailure.StorageFailed)
+        } catch (e: IOException) {
+            return PairOutcome.Failed(PairFailure.StorageFailed)
         }
     }
 

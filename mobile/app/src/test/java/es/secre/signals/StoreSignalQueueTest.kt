@@ -53,6 +53,20 @@ class StoreSignalQueueTest {
         }
     }
 
+    @Test fun pairingAgainClearsAnUnauthorizedPauseAndKicks() = runBlocking {
+        store.setLastError(SignalErrors.UNAUTHORIZED)
+        queue.onSessionRestored()
+        assertEquals(null, store.snapshot().lastError)
+        assertEquals(1, kicks)
+    }
+
+    @Test fun restoringTheSessionKeepsUnrelatedErrors() = runBlocking {
+        store.setLastError(SignalErrors.NO_VPN)
+        queue.onSessionRestored()
+        assertEquals(SignalErrors.NO_VPN, store.snapshot().lastError)
+        assertEquals(1, kicks)
+    }
+
     @Test fun sendNowKicks() {
         queue.sendNow()
         assertEquals(1, kicks)

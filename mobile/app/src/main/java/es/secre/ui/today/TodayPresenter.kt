@@ -76,15 +76,15 @@ class TodayPresenter(private val clock: Clock) {
 
     fun vip(items: List<EmailItem>): VipUi {
         val since = clock.instant().minus(Duration.ofHours(24))
-        val recent = items.filter { it.receivedAt != null && !it.receivedAt.isBefore(since) }
-        val rows = recent.sortedByDescending { it.receivedAt }.take(VIP_ROWS).map {
+        val recent = items.mapNotNull { mail -> mail.receivedAt?.takeIf { !it.isBefore(since) }?.let { mail to it } }
+        val rows = recent.sortedByDescending { it.second }.take(VIP_ROWS).map { (it, receivedAt) ->
             VipRowUi(
                 id = it.id,
                 sender = it.fromName?.takeIf { n -> n.isNotBlank() } ?: it.fromAddr,
                 initials = Initials.of(it.fromName, it.fromAddr),
                 tone = SenderColor.of(it.fromAddr),
                 subject = it.subject,
-                time = times.cardTime(it.receivedAt!!),
+                time = times.cardTime(receivedAt),
             )
         }
         return VipUi(recent.size, capped = items.size >= VIP_LIMIT && recent.size == items.size, rows = rows)

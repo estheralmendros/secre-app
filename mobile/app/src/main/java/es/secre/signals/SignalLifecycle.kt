@@ -1,6 +1,7 @@
 package es.secre.signals
 
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 
 /** One system registration that must be redone at app start, boot, app update and permission grants. */
 fun interface Registration {
@@ -12,7 +13,16 @@ fun interface NextAlarmSource {
     fun next(): Instant?
 }
 
-/** What the Application, [es.secre.signals.SignalBootReceiver] and permission grants call (prd5 sections 2, 3, 6). */
+/** Like [runCatching] but never swallows coroutine cancellation. */
+inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
+}
+
+/** What `MainActivity` (user app start), [es.secre.signals.SignalBootReceiver] and permission grants call (prd5 sections 2, 3, 6). */
 class SignalLifecycle(
     private val registrations: List<Registration>,
     private val geofences: GeofenceManager,
@@ -24,10 +34,10 @@ class SignalLifecycle(
 ) {
     /** Re-registers everything; a failing piece (missing permission, Play services) never blocks the rest. */
     suspend fun registerAll() {
-        for (r in registrations) runCatching { r.register() }
-        runCatching { geofences.sync() }
-        runCatching { intake.onAlarmRefresh(alarm.next()) }
-        runCatching { if (store.snapshot().queue.isNotEmpty()) kicker.kick() }
+        for (r in registrations) runCatchingCancellable { r.register() }
+        runCatchingCancellable { geofences.sync() }
+        runCatchingCancellable { intake.onAlarmRefresh(alarm.next()) }
+        runCatchingCancellable { if (store.snapshot().queue.isNotEmpty()) kicker.kick() }
     }
 
     /** `VpnReceiver`: Tailscale came up (or changed); replay a pending queue. */

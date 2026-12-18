@@ -24,17 +24,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** What Historial reads; a seam so the ViewModel is tested without HTTP. */
-interface RunHistoryData {
-    suspend fun runs(rule: String?, statuses: Set<String>?, before: Long?, limit: Int): RunsPage
-
-    /** Rule titles and the filter picker. */
-    suspend fun rules(): RulesPage
-
-    /** Only for the mode names of "Silenciado por el modo X". */
-    suspend fun context(): ContextDto
-}
-
 data class PickerRule(val id: String, val title: String)
 
 sealed interface HistoryEvent {
@@ -48,6 +37,8 @@ data class RunHistoryUiState(
     val empty: Boolean = false,
     val endReached: Boolean = false,
     val loadingMore: Boolean = false,
+    /** The last page request failed: the screen offers "Reintentar" (the scroll position alone would not re-trigger it). */
+    val loadMoreFailed: Boolean = false,
     val rule: String? = null,
     val ruleTitle: String? = null,
     val includeAll: Boolean = false,
@@ -75,6 +66,7 @@ class RunHistoryViewModel(
     private var loaded = false
     private var loading = true
     private var loadingMore = false
+    private var loadMoreFailed = false
     private var error: LoadError? = null
     private var rule: String? = initialRule
     private var includeAll = false
@@ -83,6 +75,9 @@ class RunHistoryViewModel(
     private var titles: Map<String, String> = emptyMap()
     private var pickerRules: List<PickerRule> = emptyList()
     private var modes: Map<String, String> = emptyMap()
+
+    /** Rows grouped and phrased once per change of [runs]/[titles]/[modes]; expand and picker taps reuse them. */
+    private var groups: List<DayGroupUi> = emptyList()
 
     /** Bumped by every filter change; a response that started under an older one is dropped. */
     private var generation = 0
@@ -144,6 +139,7 @@ class RunHistoryViewModel(
             }
             result.third?.let { modes = ModeNames.map(it.modes) }
             if (gen != generation) {
+                regroup()
                 publish()
                 return
             }
@@ -152,6 +148,7 @@ class RunHistoryViewModel(
             loaded = true
             loading = false
             error = null
+            regroup()
             publish()
         }
     }
@@ -161,6 +158,7 @@ class RunHistoryViewModel(
             val cursor = nextBefore
             if (!loaded || loadingMore || cursor == null) return
             loadingMore = true
+            loadMoreFailed = false
             publish()
             Quad(generation, rule, statuses(), cursor)
         }
@@ -175,20 +173,27 @@ class RunHistoryViewModel(
             synchronized(lock) {
                 if (gen != generation) return@launch
                 loadingMore = false
+                loadMoreFailed = result.isFailure
                 result.onSuccess { page ->
                     val known = runs.mapTo(HashSet()) { it.id }
                     runs = runs + page.runs.filter { it.id !in known }
                     nextBefore = page.nextBefore
+                    regroup()
                 }
                 publish()
-                result.exceptionOrNull()?.let { e ->
-                    channel.trySend(HistoryEvent.LoadMoreFailed((e as ApiException).error.toLoadError()))
+                (result.exceptionOrNull() as? ApiException)?.let { e ->
+                    channel.trySend(HistoryEvent.LoadMoreFailed(e.error.toLoadError()))
                 }
             }
         }
     }
 
-    /** Topic `runs`: new runs go in front; if the first page does not reach the loaded ones, the list restarts. */
+    /**
+     * Topic `runs`: the fresh first page is merged by id. Runs are inserted as `running` and finish later, and a
+     * slower run can match the filter after newer ones, so rows already loaded are replaced (or dropped, if they
+     * fall inside the page and are not in it) and new ones appear in id order. If the first page does not reach
+     * the loaded rows, the list restarts.
+     */
     private suspend fun refresh() {
         val (gen, ruleNow, statusNow) = synchronized(lock) { Triple(generation, rule, statuses()) }
         val page = data.runs(ruleNow, statusNow, null, PAGE_SIZE)
@@ -196,15 +201,17 @@ class RunHistoryViewModel(
             if (gen != generation) return
             val newest = runs.firstOrNull()?.id
             val overlaps = newest == null || page.runs.isEmpty() || page.runs.last().id <= newest
-            if (!loaded || !overlaps) {
+            if (!loaded || !overlaps || page.nextBefore == null) {
                 runs = page.runs
                 nextBefore = page.nextBefore
             } else {
-                runs = page.runs.filter { newest == null || it.id > newest } + runs
+                val oldestFresh = page.runs.last().id
+                runs = page.runs + runs.filter { it.id < oldestFresh }
             }
             loaded = true
             loading = false
             error = null
+            regroup()
             publish()
         }
     }
@@ -239,8 +246,10 @@ class RunHistoryViewModel(
         loaded = false
         loading = true
         loadingMore = false
+        loadMoreFailed = false
         error = null
         expanded = emptySet()
+        regroup()
         publish()
     }
 
@@ -260,6 +269,11 @@ class RunHistoryViewModel(
     }
 
     /** Caller holds [lock]. */
+    private fun regroup() {
+        groups = presenter.groups(runs, titles, modes)
+    }
+
+    /** Caller holds [lock]. */
     private fun publish() {
         _state.value = snapshot()
     }
@@ -267,10 +281,11 @@ class RunHistoryViewModel(
     private fun snapshot(): RunHistoryUiState = RunHistoryUiState(
         loading = loading,
         error = error,
-        groups = presenter.groups(runs, titles, modes),
+        groups = groups,
         empty = loaded && !loading && error == null && runs.isEmpty(),
         endReached = loaded && nextBefore == null && runs.isNotEmpty(),
         loadingMore = loadingMore,
+        loadMoreFailed = loadMoreFailed,
         rule = rule,
         ruleTitle = rule?.let { titles[it] ?: it },
         includeAll = includeAll,

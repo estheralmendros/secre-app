@@ -1,5 +1,6 @@
 package es.secre.ui.rules
 
+import es.secre.R
 import es.secre.core.api.InvalidRule
 import es.secre.core.api.RuleItem
 import es.secre.core.api.RunItem
@@ -7,74 +8,74 @@ import es.secre.core.time.ClockTimes
 import es.secre.core.time.RelativeTime
 import es.secre.domain.RunPhraser
 import es.secre.domain.TriggerStyle
+import es.secre.ui.common.UiText
 import java.time.Clock
 
-/** One valid rule card. [description] is the single TalkBack reading of the whole card. */
+/** One valid rule card. the screen builds the single TalkBack reading of the whole card. */
 data class RuleCardUi(
     val id: String,
     val title: String,
     val tile: TriggerStyle.Style,
-    val statusLine: String,
+    val statusLine: UiText,
     val enabled: Boolean,
     val dryRun: Boolean,
-    val description: String,
 )
 
-data class InvalidCardUi(val file: String, val text: String, val source: String)
+data class InvalidCardUi(val file: String, val text: UiText, val source: String)
 
 data class WhyRowUi(val id: Long, val time: String, val phrase: String)
 
-/** Pure text and models of Reglas (prd3 section 5). Spanish copy lives here like in the other presenters. */
+/** Pure text and models of Reglas (prd3 section 5). Copy is returned as [UiText] (resource ids + args). */
 class RulesPresenter(clock: Clock) {
     private val times = ClockTimes(clock)
     private val relative = RelativeTime(clock)
 
-    fun subtitle(rules: List<RuleItem>): String = when {
-        rules.isEmpty() -> "Ninguna regla"
-        else -> "${rules.count { it.enabled }} de ${rules.size} ${if (rules.size == 1) "activa" else "activas"}"
-    }
+    fun subtitle(rules: List<RuleItem>): UiText =
+        if (rules.isEmpty()) {
+            UiText.Res(R.string.rules_subtitle_none)
+        } else {
+            UiText.Plural(R.plurals.rules_subtitle_active, rules.size, listOf(rules.count { it.enabled }, rules.size))
+        }
 
-    fun statusLine(rule: RuleItem): String {
-        if (!rule.enabled) return "Desactivada"
+    fun statusLine(rule: RuleItem): UiText {
+        if (!rule.enabled) return UiText.Res(R.string.rules_status_disabled)
         val last = rule.lastRun
         val base = when (last?.status) {
-            "ok" -> "Última vez ${relative.relative(last.ts)}"
-            "error" -> "Falló ${relative.relative(last.ts)}"
-            "dry_run" -> "Probada ${relative.relative(last.ts)}"
-            "running" -> "Ejecutándose ahora"
-            else -> "Aún no se ha ejecutado"
+            "ok" -> UiText.Res(R.string.rules_status_last_ok, relative.relative(last.ts))
+            "error" -> UiText.Res(R.string.rules_status_failed, relative.relative(last.ts))
+            "dry_run" -> UiText.Res(R.string.rules_status_tested, relative.relative(last.ts))
+            "running" -> UiText.Res(R.string.rules_status_running)
+            else -> UiText.Res(R.string.rules_status_never)
         }
         val next = rule.nextRun
         if (rule.`when` != "schedule" || next == null) return base
-        return "$base · próxima ${nextDay(next)} a las ${times.hm(next)}"
+        return UiText.Res(R.string.rules_status_with_next, base, nextDay(next), times.hm(next))
     }
 
     /** `hoy`, `mañana`, else `el 21 dic` (mid-sentence form of [ClockTimes.dayLabel]). */
-    private fun nextDay(next: java.time.Instant): String {
-        val label = times.dayLabel(next)
-        return if (label == "Hoy" || label == "Mañana") label.lowercase() else "el $label"
+    private fun nextDay(next: java.time.Instant): UiText = when (val label = times.dayLabel(next)) {
+        "Hoy" -> UiText.Res(R.string.rules_next_today)
+        "Mañana" -> UiText.Res(R.string.rules_next_tomorrow)
+        else -> UiText.Res(R.string.rules_next_date, label)
     }
 
     fun card(rule: RuleItem): RuleCardUi {
-        val title = rule.description.ifBlank { rule.id }
         val style = TriggerStyle.of(rule.`when`).let {
             if (rule.enabled) it else it.copy(tone = es.secre.domain.Tone.CHIP)
         }
-        val status = statusLine(rule)
         return RuleCardUi(
             id = rule.id,
-            title = title,
+            title = rule.description.ifBlank { rule.id },
             tile = style,
-            statusLine = status,
+            statusLine = statusLine(rule),
             enabled = rule.enabled,
             dryRun = rule.dryRun,
-            description = listOfNotNull(title, status, "En prueba".takeIf { rule.dryRun }).joinToString(". "),
         )
     }
 
     fun invalid(invalid: InvalidRule): InvalidCardUi = InvalidCardUi(
         file = invalid.file,
-        text = invalid.line?.let { "No he podido cargarla (línea $it)" } ?: "No he podido cargarla",
+        text = invalid.line?.let { UiText.Res(R.string.rules_invalid_at_line, it) } ?: UiText.Res(R.string.rules_invalid),
         source = invalid.source,
     )
 

@@ -1,5 +1,6 @@
 package es.secre.ui.mode
 
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.secre.core.api.ApiException
@@ -7,6 +8,7 @@ import es.secre.core.api.ContextDto
 import es.secre.core.live.RefreshRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
 import es.secre.ui.common.toLoadError
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -38,7 +40,7 @@ data class ModeUiState(
 
 /** One-shot results; the screen closes the sheet (and shows the `capped` snackbar). */
 sealed interface ModeEvent {
-    data class Applied(val capped: Boolean) : ModeEvent
+    data class Applied(val capped: Boolean, val maxHours: Int) : ModeEvent
     data object Cleared : ModeEvent
 }
 
@@ -69,7 +71,8 @@ class ModeViewModel(
 
     override fun onCleared() = release()
 
-    fun release() {
+    @VisibleForTesting
+    internal fun release() {
         registration.close()
         channel.close()
     }
@@ -90,12 +93,12 @@ class ModeViewModel(
         val until = s.duration.until(clock.instant())
         update { it.copy(applying = true, applyError = null) }
         viewModelScope.launch {
-            val result = call { data.setMode(mode, until) }
+            val result = attempt { data.setMode(mode, until) }
             result.onSuccess { ctx ->
                 adopt(ctx)
                 update { it.copy(applying = false) }
-                channel.trySend(ModeEvent.Applied(ctx.capped))
-            }.onFailure { e -> update { it.copy(applying = false, applyError = (e as ApiException).error.toLoadError()) } }
+                channel.trySend(ModeEvent.Applied(ctx.capped, ctx.overrideMaxHours))
+            }.onFailure { e -> update { it.copy(applying = false, applyError = (e as? ApiException)?.error?.toLoadError()) } }
         }
     }
 
@@ -104,22 +107,15 @@ class ModeViewModel(
         if (!s.canClear || s.applying) return
         update { it.copy(applying = true, applyError = null) }
         viewModelScope.launch {
-            val result = call { data.clearMode() }
+            val result = attempt { data.clearMode() }
             result.onSuccess { ctx ->
                 adopt(ctx)
                 update { it.copy(applying = false) }
                 channel.trySend(ModeEvent.Cleared)
-            }.onFailure { e -> update { it.copy(applying = false, applyError = (e as ApiException).error.toLoadError()) } }
+            }.onFailure { e -> update { it.copy(applying = false, applyError = (e as? ApiException)?.error?.toLoadError()) } }
         }
     }
 
-    private suspend fun call(block: suspend () -> ContextDto): Result<ContextDto> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
     private suspend fun loadFirst() {
         try {

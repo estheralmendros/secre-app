@@ -1,10 +1,12 @@
 package es.secre.ui.rules
 
+import es.secre.R
 import es.secre.core.api.InvalidRule
 import es.secre.core.api.LastRun
 import es.secre.core.api.RuleItem
 import es.secre.core.api.RunItem
 import es.secre.domain.Tone
+import es.secre.ui.common.UiText
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -34,48 +36,54 @@ class RulesPresenterTest {
 
     private fun last(status: String, minutesAgo: Long = 12) = LastRun(1, now.minusSeconds(minutesAgo * 60), status, status == "dry_run")
 
+    private fun res(id: Int, vararg args: Any) = UiText.Res(id, *args)
+
     @Test fun subtitleCountsEnabledOverValid() {
         val rules = listOf(rule("a"), rule("b", enabled = false), rule("c"))
-        assertEquals("2 de 3 activas", presenter.subtitle(rules))
+        assertEquals(UiText.Plural(R.plurals.rules_subtitle_active, 3, listOf(2, 3)), presenter.subtitle(rules))
     }
 
     @Test fun subtitleSingularAndNone() {
-        assertEquals("1 de 1 activa", presenter.subtitle(listOf(rule())))
-        assertEquals("Ninguna regla", presenter.subtitle(emptyList()))
+        assertEquals(UiText.Plural(R.plurals.rules_subtitle_active, 1, listOf(1, 1)), presenter.subtitle(listOf(rule())))
+        assertEquals(res(R.string.rules_subtitle_none), presenter.subtitle(emptyList()))
     }
 
     @Test fun statusLinePerLastRun() {
-        assertEquals("Última vez hace 12 min", presenter.statusLine(rule(lastRun = last("ok"))))
-        assertEquals("Falló hace 12 min", presenter.statusLine(rule(lastRun = last("error"))))
-        assertEquals("Probada hace 12 min", presenter.statusLine(rule(lastRun = last("dry_run"))))
-        assertEquals("Ejecutándose ahora", presenter.statusLine(rule(lastRun = last("running"))))
-        assertEquals("Aún no se ha ejecutado", presenter.statusLine(rule()))
+        assertEquals(res(R.string.rules_status_last_ok, "hace 12 min"), presenter.statusLine(rule(lastRun = last("ok"))))
+        assertEquals(res(R.string.rules_status_failed, "hace 12 min"), presenter.statusLine(rule(lastRun = last("error"))))
+        assertEquals(res(R.string.rules_status_tested, "hace 12 min"), presenter.statusLine(rule(lastRun = last("dry_run"))))
+        assertEquals(res(R.string.rules_status_running), presenter.statusLine(rule(lastRun = last("running"))))
+        assertEquals(res(R.string.rules_status_never), presenter.statusLine(rule()))
     }
 
     @Test fun unknownStatusFallsBackToNeverRun() {
-        assertEquals("Aún no se ha ejecutado", presenter.statusLine(rule(lastRun = last("weird"))))
+        assertEquals(res(R.string.rules_status_never), presenter.statusLine(rule(lastRun = last("weird"))))
     }
 
     @Test fun scheduleAppendsNextRunToday() {
         val r = rule(valid = "schedule", lastRun = last("ok"), nextRun = Instant.parse("2026-12-17T21:00:00Z"))
-        assertEquals("Última vez hace 12 min · próxima hoy a las 22:00", presenter.statusLine(r))
+        assertEquals(
+            res(R.string.rules_status_with_next, res(R.string.rules_status_last_ok, "hace 12 min"), res(R.string.rules_next_today), "22:00"),
+            presenter.statusLine(r),
+        )
     }
 
     @Test fun scheduleNextRunTomorrowAndLaterDate() {
+        val never = res(R.string.rules_status_never)
         val tomorrow = rule(valid = "schedule", nextRun = Instant.parse("2026-12-18T07:00:00Z"))
-        assertEquals("Aún no se ha ejecutado · próxima mañana a las 8:00", presenter.statusLine(tomorrow))
+        assertEquals(res(R.string.rules_status_with_next, never, res(R.string.rules_next_tomorrow), "8:00"), presenter.statusLine(tomorrow))
         val later = rule(valid = "schedule", nextRun = Instant.parse("2026-12-21T07:00:00Z"))
-        assertEquals("Aún no se ha ejecutado · próxima el 21 dic a las 8:00", presenter.statusLine(later))
+        assertEquals(res(R.string.rules_status_with_next, never, res(R.string.rules_next_date, "21 dic"), "8:00"), presenter.statusLine(later))
     }
 
     @Test fun nonScheduleIgnoresNextRun() {
         val r = rule(valid = "email.received", lastRun = last("ok"), nextRun = Instant.parse("2026-12-17T21:00:00Z"))
-        assertEquals("Última vez hace 12 min", presenter.statusLine(r))
+        assertEquals(res(R.string.rules_status_last_ok, "hace 12 min"), presenter.statusLine(r))
     }
 
     @Test fun disabledShowsDesactivadaEvenWithLastRun() {
         val r = rule(enabled = false, valid = "schedule", lastRun = last("ok"), nextRun = Instant.parse("2026-12-17T21:00:00Z"))
-        assertEquals("Desactivada", presenter.statusLine(r))
+        assertEquals(res(R.string.rules_status_disabled), presenter.statusLine(r))
     }
 
     @Test fun cardUsesTriggerStyleAndTitleFallback() {
@@ -92,16 +100,11 @@ class RulesPresenterTest {
         assertFalse(c.enabled)
     }
 
-    @Test fun cardDescriptionIsOneTalkBackUnit() {
-        val c = presenter.card(rule(description = "Aviso VIP", dryRun = true, lastRun = last("ok")))
-        assertEquals("Aviso VIP. Última vez hace 12 min. En prueba", c.description)
-    }
-
     @Test fun invalidCardWithAndWithoutLine() {
         val with = presenter.invalid(InvalidRule(file = "contexto-viaje.yml", line = 4, error = "x"))
         assertEquals("contexto-viaje.yml", with.file)
-        assertEquals("No he podido cargarla (línea 4)", with.text)
-        assertEquals("No he podido cargarla", presenter.invalid(InvalidRule(file = "a.yml")).text)
+        assertEquals(res(R.string.rules_invalid_at_line, 4), with.text)
+        assertEquals(res(R.string.rules_invalid), presenter.invalid(InvalidRule(file = "a.yml")).text)
     }
 
     private fun run(id: Long, rule: String, minutesAgo: Long, actions: List<Pair<String, String>>, dry: Boolean = false, status: String = "ok") =

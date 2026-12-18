@@ -1,5 +1,6 @@
 package es.secre.ui.editor
 
+import es.secre.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -21,8 +22,7 @@ class RuleEditorLogicTest {
 
     @Test fun emptyIsEmptyNotFormat() {
         assertEquals(IdProblem.EMPTY, RuleIds.check("", none))
-        assertNull(RuleIds.message(IdProblem.EMPTY))
-    }
+            }
 
     @Test fun existingAndReservedAreRefused() {
         assertEquals(IdProblem.EXISTS, RuleIds.check("a", setOf("a", "b")))
@@ -31,11 +31,18 @@ class RuleEditorLogicTest {
         assertNull(RuleIds.check("contexto", none))
     }
 
-    @Test fun messagesAreTheSpecCopy() {
-        assertEquals("Solo minúsculas, números y guiones; hasta 64 caracteres", RuleIds.message(IdProblem.FORMAT))
-        assertEquals("Ya existe una regla con ese id", RuleIds.message(IdProblem.EXISTS))
-        assertEquals("Ese id está reservado", RuleIds.message(IdProblem.RESERVED))
-        assertNull(RuleIds.message(null))
+    @Test fun problemsMapToMessageResources() {
+        assertEquals(R.string.editor_id_error_format, IdProblem.FORMAT.messageRes())
+        assertEquals(R.string.editor_id_error_exists, IdProblem.EXISTS.messageRes())
+        assertEquals(R.string.editor_id_error_reserved, IdProblem.RESERVED.messageRes())
+        assertNull(IdProblem.EMPTY.messageRes())
+        assertNull((null as IdProblem?).messageRes())
+    }
+
+    @Test fun bytesAreOnlyEncodedNearTheLimit() {
+        assertEquals(0, RuleSize.bytesIfNearLimit("añ".repeat(100)))
+        val near = "a".repeat(RuleSize.MAX_BYTES - 1000)
+        assertEquals(near.length, RuleSize.bytesIfNearLimit(near))
     }
 
     @Test fun templateStartsWithTheGivenId() {

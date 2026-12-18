@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +41,8 @@ fun SearchField(
     modifier: Modifier = Modifier,
     hint: String? = null,
     onSearch: () -> Unit = {},
+    /** The mic is listening: it turns accent and offers "Dejar de dictar". */
+    dictating: Boolean = false,
 ) {
     val colors = LocalSecreColors.current
     val fieldStyle = SecreType.body.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -73,15 +76,15 @@ fun SearchField(
                     cursorBrush = SolidColor(colors.accent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint ?: label },
                 )
             }
             RoundIconButton(
                 R.drawable.ic_mic,
-                stringResource(R.string.search_mic),
+                stringResource(if (dictating) R.string.search_mic_stop else R.string.search_mic),
                 onMic,
-                container = colors.lilac,
-                tint = colors.onLilac,
+                container = if (dictating) colors.accent else colors.lilac,
+                tint = if (dictating) colors.onAccent else colors.onLilac,
             )
         }
     }

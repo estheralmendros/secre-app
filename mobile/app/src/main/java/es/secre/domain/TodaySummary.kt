@@ -1,10 +1,5 @@
 package es.secre.domain
 
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import es.secre.core.api.CalendarNext
 import es.secre.core.time.RelativeTime
 import java.time.Clock
@@ -15,7 +10,7 @@ import java.time.ZoneOffset
 /** A run of text, [bold] for key data. */
 data class TextSegment(val text: String, val bold: Boolean = false)
 
-/** The Secre bubble on Hoy (prd3 §1.2). [segments] is pure; [compose] only converts to an [AnnotatedString]. */
+/** The Secre bubble on Hoy (prd3 §1.2). pure: the UI layer turns [segments] into styled text. */
 object TodaySummary {
     fun segments(
         now: Instant,
@@ -58,20 +53,6 @@ object TodaySummary {
             else -> out += TextSegment("No hay correos VIP nuevos.")
         }
         return out
-    }
-
-    fun compose(
-        now: Instant,
-        next: CalendarNext?,
-        calendarEnabled: Boolean,
-        recentVip: Int,
-        vipCapped: Boolean,
-    ): AnnotatedString = toAnnotated(segments(now, next, calendarEnabled, recentVip, vipCapped))
-
-    fun toAnnotated(segments: List<TextSegment>): AnnotatedString = buildAnnotatedString {
-        for (s in segments) {
-            if (s.bold) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(s.text) } else append(s.text)
-        }
     }
 
     private fun vipText(count: Int, capped: Boolean): String? = when {

@@ -2,7 +2,9 @@ package es.secre.signals
 
 import android.content.Context
 import android.net.Network
+import android.util.Log
 import es.secre.SecreApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,6 +41,11 @@ fun BroadcastReceiver.runAsync(context: Context, block: suspend CoroutineScope.(
     scope.launch {
         try {
             withTimeoutOrNull(RECEIVER_BUDGET_MS) { block(pipeline) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // DataStore I/O, WorkManager and system registration failures must not kill the process in the background.
+            Log.w("SignalPipeline", "receiver work failed: ${e.javaClass.simpleName}", e)
         } finally {
             pending.finish()
         }

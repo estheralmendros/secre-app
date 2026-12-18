@@ -14,7 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
@@ -49,7 +48,7 @@ fun RoundIconButton(
     }
 }
 
-/** 44 dp pill button, 14/700 text, optional leading icon. */
+/** 44 dp pill button, 14/700 text, optional leading icon. Disabled: chip container and secondary text (D15: text alpha is never lowered). */
 @Composable
 fun PillButton(
     text: String,
@@ -60,19 +59,21 @@ fun PillButton(
     content: Color = LocalSecreColors.current.onAccent,
     enabled: Boolean = true,
 ) {
+    val colors = LocalSecreColors.current
+    val fill = if (enabled) container else colors.surfaceChip
+    val ink = if (enabled) content else colors.onSurfaceVariant
     Row(
         modifier
-            .alpha(if (enabled) 1f else 0.4f)
             .height(SecreDimens.button)
             .clip(SecreShapes.pill)
-            .background(container)
+            .background(fill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (icon != null) SecreIcon(icon, null, content, size = SecreDimens.iconSmall)
-        Text(text, style = SecreType.button, color = content)
+        if (icon != null) SecreIcon(icon, null, ink, size = SecreDimens.iconSmall)
+        Text(text, style = SecreType.button, color = ink)
     }
 }
 
@@ -93,18 +94,18 @@ fun VoiceFab(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** Borderless text action (accent text, 48 dp tall touch target). */
+/** Borderless text action (accent text, 48 dp tall touch target); disabled it uses secondary text colour, not alpha. */
 @Composable
 fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Box(
         modifier
-            .alpha(if (enabled) 1f else 0.4f)
             .height(48.dp)
             .clip(SecreShapes.pill)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = SecreType.button, color = LocalSecreColors.current.accentText)
+        val colors = LocalSecreColors.current
+        Text(text, style = SecreType.button, color = if (enabled) colors.accentText else colors.onSurfaceVariant)
     }
 }

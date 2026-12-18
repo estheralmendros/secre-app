@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +57,7 @@ import es.secre.nav.LocalTabBottomPadding
 import es.secre.nav.LocalTabReselect
 import es.secre.nav.TabKey
 import es.secre.core.api.SearchHit
-import es.secre.ui.common.LoadError
+import es.secre.ui.common.rememberLoadErrorText
 import es.secre.ui.common.openExternal
 import es.secre.ui.common.text
 import es.secre.ui.components.AvatarTile
@@ -63,6 +65,7 @@ import es.secre.ui.components.BannerSlot
 import es.secre.ui.components.FilterChips
 import es.secre.ui.components.SearchField
 import es.secre.ui.components.SecreBubble
+import es.secre.ui.components.TextAction
 import es.secre.ui.components.StateBox
 import es.secre.ui.components.StateKind
 import es.secre.ui.components.colors
@@ -93,9 +96,7 @@ fun SearchScreen(graph: AppGraph, actions: SearchActions) {
     val dictUnavailable = stringResource(R.string.search_dictation_unavailable)
     val dictFailed = stringResource(R.string.search_dictation_failed)
     val micDenied = stringResource(R.string.search_mic_denied)
-    val noNetwork = stringResource(R.string.load_error_no_network)
-    val unreachable = stringResource(R.string.load_error_unreachable)
-    val unexpected = stringResource(R.string.load_error_unexpected)
+    val loadErrorText = rememberLoadErrorText()
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             val message = when (event) {
@@ -106,12 +107,7 @@ fun SearchScreen(graph: AppGraph, actions: SearchActions) {
                 SearchEvent.DictationUnavailable -> dictUnavailable
                 SearchEvent.DictationFailed -> dictFailed
                 SearchEvent.MicDenied -> micDenied
-                is SearchEvent.Failed -> when (val e = event.error) {
-                    is LoadError.Message -> e.text
-                    LoadError.NoNetwork -> noNetwork
-                    LoadError.Unreachable -> unreachable
-                    LoadError.Unexpected -> unexpected
-                }
+                is SearchEvent.Failed -> loadErrorText(event.error)
             }
             if (message != null) snackbar.showSnackbar(message, duration = SnackbarDuration.Short)
         }
@@ -155,6 +151,7 @@ fun SearchScreen(graph: AppGraph, actions: SearchActions) {
                 label = stringResource(R.string.screen_search),
                 hint = stringResource(R.string.search_placeholder),
                 onSearch = vm::retry,
+                dictating = state.dictating,
             )
             (state.problem as? SearchProblem.Syntax)?.let {
                 Text(
@@ -206,6 +203,11 @@ fun SearchScreen(graph: AppGraph, actions: SearchActions) {
                         HitCard(hit, hitMeta.of(hit), onClick = { vm.onHit(hit) })
                     }
                     if (state.loadingMore) item(key = "more") { StateBox(StateKind.Loading, stringResource(R.string.search_loading_more)) }
+                    if (state.loadMoreFailed) {
+                        item(key = "more-retry") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TextAction(stringResource(R.string.load_retry), vm::retryLoadMore) }
+                        }
+                    }
                 }
             }
         }

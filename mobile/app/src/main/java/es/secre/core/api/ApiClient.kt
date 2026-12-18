@@ -49,7 +49,10 @@ sealed interface ApiOutcome {
         val authenticated: Boolean,
         override val path: String,
         val bearer: String? = null,
-    ) : ApiOutcome
+    ) : ApiOutcome {
+        // `bearer` is the raw Authorization header: keep it out of logs.
+        override fun toString(): String = "Failure(error=$error, authenticated=$authenticated, path=$path)"
+    }
 }
 
 private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -192,15 +195,15 @@ class ApiClient(
 
     private fun enc(segment: String): String = URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
-    private fun urlFor(base: HttpUrl?, path: String, query: HttpUrl.Builder.() -> Unit): HttpUrl {
+    private fun urlFor(base: HttpUrl?, path: String, params: HttpUrl.Builder.() -> Unit): HttpUrl {
         val root = base ?: baseUrl() ?: throw ApiException(NOT_PAIRED)
         val builder = root.newBuilder().encodedPath(path).query(null)
-        builder.query()
+        builder.params()
         return builder.build()
     }
 
-    private suspend fun <T> get(path: String, serializer: KSerializer<T>, query: HttpUrl.Builder.() -> Unit = {}): T =
-        execute(Request.Builder().url(urlFor(null, path, query)).get().build(), http, serializer)
+    private suspend fun <T> get(path: String, serializer: KSerializer<T>, params: HttpUrl.Builder.() -> Unit = {}): T =
+        execute(Request.Builder().url(urlFor(null, path, params)).get().build(), http, serializer)
 
     private suspend fun <T> send(
         method: String,
@@ -211,7 +214,7 @@ class ApiClient(
     ): T {
         val request = Request.Builder().url(urlFor(null, path) {}).method(method, body).build()
         @Suppress("UNCHECKED_CAST")
-        return execute(request, http, serializer, allowEmpty = serializer == null, onStatus = onStatus) as T
+        return execute(request, http, serializer, onStatus = onStatus) as T
     }
 
     private suspend fun <T> execute(
@@ -219,7 +222,6 @@ class ApiClient(
         client: OkHttpClient,
         serializer: KSerializer<T>?,
         acceptBodyOn: Set<Int> = emptySet(),
-        allowEmpty: Boolean = false,
         onStatus: (Int) -> Unit = {},
     ): T {
         val path = request.url.encodedPath

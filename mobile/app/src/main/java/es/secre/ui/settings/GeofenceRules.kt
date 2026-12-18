@@ -70,6 +70,7 @@ object GeofenceRules {
         if (lat == null) errors += GeofenceError.LAT_INVALID
         if (lng == null) errors += GeofenceError.LNG_INVALID
         if (!isValidRadius(radius)) errors += GeofenceError.RADIUS_INVALID
-        return if (errors.isEmpty()) GeofenceCheck.Valid(Geofence(place!!, lat!!, lng!!, radius)) else GeofenceCheck.Invalid(errors)
+        if (errors.isNotEmpty() || place == null || lat == null || lng == null) return GeofenceCheck.Invalid(errors)
+        return GeofenceCheck.Valid(Geofence(place, lat, lng, radius))
     }
 }

@@ -21,6 +21,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,9 +59,17 @@ private fun startScan(context: Context, onResult: (String?) -> Unit, onFailure: 
 }
 
 @Composable
-fun PairingScreen(viewModel: PairingViewModel, onBack: (() -> Unit)? = null) {
+fun PairingScreen(viewModel: PairingViewModel, onPaired: (deviceName: String) -> Unit, onBack: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val currentOnPaired by rememberUpdatedState(onPaired)
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is PairingEvent.Paired -> currentOnPaired(event.deviceName)
+            }
+        }
+    }
     PairingContent(
         state = state,
         onScan = { startScan(context, viewModel::onScanned, viewModel::onScanFailed) },
@@ -103,7 +113,7 @@ fun PairingContent(
                 Text(stringResource(R.string.pairing_step1), style = SecreType.body, color = colors.onSurface)
                 Text(
                     if (state.rePair) {
-                        stringResource(R.string.pairing_repair_command, state.deviceName.ifBlank { "<nombre>" })
+                        stringResource(R.string.pairing_repair_command, state.deviceName.ifBlank { stringResource(R.string.pairing_name_placeholder) })
                     } else {
                         stringResource(R.string.pairing_command)
                     },
@@ -267,6 +277,7 @@ private fun ErrorLine(error: PairingError) {
         PairingError.PiUnhealthy -> stringResource(R.string.pairing_error_unhealthy)
         PairingError.Busy -> stringResource(R.string.pairing_error_busy)
         PairingError.ScannerUnavailable -> stringResource(R.string.pairing_error_scanner)
+        PairingError.StorageFailed -> stringResource(R.string.pairing_error_storage)
         PairingError.Unexpected -> stringResource(R.string.pairing_error_unexpected)
     }
     Row(

@@ -8,7 +8,9 @@ plugins {
 
 // Single version source: the repo root version.txt (X.Y.Z). versionCode = major*10000 + minor*100 + patch.
 val versionText: String = rootProject.file("../version.txt").readText().trim()
-val versionParts: List<Int> = versionText.split(".").map { it.toInt() }
+val versionParts: List<Int> = versionText.split(".").map {
+    it.toIntOrNull() ?: throw GradleException("version.txt must be X.Y.Z, got '$versionText'")
+}
 require(versionParts.size == 3) { "version.txt must be X.Y.Z, got '$versionText'" }
 
 // Release signing: env vars first, then mobile/keystore.properties; absent => release tasks fail (never unsigned).
@@ -43,7 +45,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(releaseStoreFile!!)
+                storeFile = rootProject.file(releaseStoreFile!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword

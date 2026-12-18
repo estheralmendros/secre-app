@@ -1,5 +1,7 @@
 package es.secre.ui.settings
 
+import es.secre.R
+import es.secre.ui.common.UiText
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
 import es.secre.core.api.ContextConfigStatus
@@ -10,6 +12,7 @@ import es.secre.core.api.NetworkDef
 import es.secre.core.auth.Pairing
 import es.secre.core.auth.UnpairReason
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.signals.Geofence
 import es.secre.signals.GeofenceManager
@@ -64,15 +67,6 @@ class SettingsViewModelTest {
         }
     }
 
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
-    }
-
     private class FakeQueue : SignalQueue {
         val flow = MutableStateFlow(SignalQueueStatus())
         var sent = 0
@@ -124,16 +118,16 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         val s = vm.state.value
         assertFalse(s.loading)
-        assertEquals(PairingUi("pixel", "https://pi.ts.net", "Emparejado el 12 dic 2026"), s.pairing)
+        assertEquals(PairingUi("pixel", "https://pi.ts.net", UiText.Res(R.string.settings_paired_on, "12 dic 2026")), s.pairing)
         assertEquals(listOf("pixel", "tablet"), s.devices!!.active.map { it.name })
         assertEquals(listOf("viejo"), s.devices!!.revoked.map { it.name })
         assertEquals(listOf("MiCasa_5G"), s.networks.map { it.ssid })
         assertEquals(listOf("casa"), s.geofences.map { it.place })
-        assertEquals(listOf("oficina: sin geovalla en este teléfono"), s.hints)
+        assertEquals(listOf(UiText.Res(R.string.settings_geofence_hint, "oficina")), s.hints)
         assertEquals("0.6.0", s.piVersion)
         assertFalse(s.versionMismatch)
         assertTrue(s.signalsEnabled)
-        assertEquals("Nada pendiente", s.queue.pending)
+        assertEquals(UiText.Res(R.string.settings_queue_none), s.queue.pending)
     }
 
     @Test fun versionMismatchIsFlagged() = runTest {
@@ -170,7 +164,7 @@ class SettingsViewModelTest {
         assertEquals(1, vm.state.value.networks.size)
         queue.flow.value = SignalQueueStatus(pending = 2, oldest = Instant.parse("2026-12-17T10:50:00Z"))
         advanceUntilIdle()
-        assertEquals("Pendientes: 2 (la más antigua hace 10 min)", vm.state.value.queue.pending)
+        assertEquals(UiText.Res(R.string.settings_queue_pending_oldest, 2, "hace 10 min"), vm.state.value.queue.pending)
         vm.setSignalsEnabled(false)
         advanceUntilIdle()
         assertFalse(vm.state.value.signalsEnabled)

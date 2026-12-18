@@ -40,7 +40,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import es.secre.AppGraph
 import es.secre.R
-import es.secre.domain.TodaySummary
 import es.secre.nav.LocalSnackbarHost
 import es.secre.nav.LocalTabBottomPadding
 import es.secre.nav.LocalTabReselect
@@ -136,7 +135,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.content(
     openLink: (String) -> Unit,
 ) {
     state.modeChip?.let { chip -> item { ModeChip(chip, actions.onMode) } }
-    item { SecreBubble(TodaySummary.toAnnotated(state.summary)) }
+    item { SecreBubble(state.summary.toAnnotated()) }
     state.hero?.let { hero ->
         item {
             HeroCard(
@@ -245,7 +244,7 @@ private fun VipRow(row: VipRowUi, onClick: () -> Unit) {
         SenderTile(row.initials, row.tone)
         Column(Modifier.weight(1f)) {
             Text(row.sender, style = SecreType.itemTitle, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.subject, style = SecreType.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(row.subject.ifBlank { stringResource(R.string.inbox_no_subject) }, style = SecreType.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(row.time, style = SecreType.meta, color = colors.onSurfaceVariant, maxLines = 1)
     }

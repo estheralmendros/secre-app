@@ -30,7 +30,13 @@ ON CONFLICT(calendar_id, google_id) DO UPDATE SET
   title = excluded.title, location = excluded.location, start_utc = excluded.start_utc,
   end_utc = excluded.end_utc, all_day = excluded.all_day, start_date = excluded.start_date,
   end_date = excluded.end_date, transparent = excluded.transparent, attendees = excluded.attendees,
-  organizer = excluded.organizer, html_link = excluded.html_link, synced_at = excluded.synced_at
+  organizer = excluded.organizer, html_link = excluded.html_link
+WHERE title IS NOT excluded.title OR location IS NOT excluded.location
+   OR start_utc IS NOT excluded.start_utc OR end_utc IS NOT excluded.end_utc
+   OR all_day IS NOT excluded.all_day OR start_date IS NOT excluded.start_date
+   OR end_date IS NOT excluded.end_date OR transparent IS NOT excluded.transparent
+   OR attendees IS NOT excluded.attendees OR organizer IS NOT excluded.organizer
+   OR html_link IS NOT excluded.html_link
 """
 
 
@@ -60,29 +66,36 @@ def replace_window(
     window_start: dt.datetime,
     window_end: dt.datetime,
     now: dt.datetime,
-) -> int:
+) -> bool:
     """Upsert every event, delete this calendar's other rows overlapping the window, record the sync.
 
-    Must run inside ``db.transaction``."""
+    Returns True when event content changed (row inserted, updated or deleted); a re-sync of identical
+    events only refreshes ``synced_at``. Must run inside ``db.transaction``."""
     now_s = iso_utc(now)
-    conn.executemany(_UPSERT, [_row(e, now_s) for e in events])
+    ids = json.dumps([e.google_id for e in events])
+    changed = conn.executemany(_UPSERT, [_row(e, now_s) for e in events]).rowcount > 0
     conn.execute(
+        "UPDATE events SET synced_at = ? WHERE calendar_id = ? AND synced_at IS NOT ? "
+        "AND google_id IN (SELECT value FROM json_each(?))",
+        (now_s, calendar_id, now_s, ids),
+    )
+    deleted = conn.execute(
         "DELETE FROM events WHERE calendar_id = ? AND start_utc < ? AND end_utc > ? "
         "AND google_id NOT IN (SELECT value FROM json_each(?))",
         (
             calendar_id,
             iso_utc(window_end),
             iso_utc(window_start),
-            json.dumps([e.google_id for e in events]),
+            ids,
         ),
-    )
+    ).rowcount
     conn.execute(
         "INSERT INTO calendar_sync_state (calendar_id, last_success_at, event_count) VALUES (?, ?, ?) "
         "ON CONFLICT(calendar_id) DO UPDATE SET last_success_at = excluded.last_success_at, "
         "event_count = excluded.event_count",
         (calendar_id, now_s, len(events)),
     )
-    return len(events)
+    return changed or deleted > 0
 
 
 def sync_states(conn: sqlite3.Connection) -> dict[str, tuple[str, int]]:

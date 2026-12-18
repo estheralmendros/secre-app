@@ -159,6 +159,15 @@ def test_post_is_idempotent(paired_client):
     assert r.json() == {"name": "vip", "values": ["a"], "added": [], "removed": []}
 
 
+def test_post_touches_lists_only_when_something_changed(app, paired_client, monkeypatch):
+    touched = []
+    monkeypatch.setattr(app.state.changes, "touch", lambda *t: touched.append(t))
+    change(paired_client, "vip", add=["a"])
+    assert touched == [("lists",)]
+    change(paired_client, "vip", add=["a"])  # already there: nothing added or removed
+    assert touched == [("lists",)]
+
+
 def test_post_strips_values_and_dedupes_added(paired_client):
     r = change(paired_client, "vip", add=[" a ", "a"])
     assert r.json()["added"] == ["a"] and r.json()["values"] == ["a"]

@@ -1,5 +1,6 @@
 package es.secre.ui.lists
 
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.secre.core.api.ApiError
@@ -8,6 +9,9 @@ import es.secre.core.live.RefreshRegistration
 import es.secre.core.live.Topic
 import es.secre.domain.PublicDomains
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
+import es.secre.ui.common.loadError
+import es.secre.ui.common.UiText
 import es.secre.ui.common.toLoadError
 import es.secre.ui.inbox.QuickActions
 import java.util.Locale
@@ -41,7 +45,7 @@ sealed interface ListsEvent {
 
 data class ListsUiState(
     val tab: ListKind = ListKind.VIP,
-    val labels: List<String> = ListsPresenter.labels(emptyMap()),
+    val labels: List<UiText> = ListsPresenter.labels(emptyMap()),
     val loading: Boolean = true,
     val error: LoadError? = null,
     val rows: List<ListRow> = emptyList(),
@@ -53,22 +57,6 @@ data class ListsUiState(
     /** Public domain waiting for the Silenciados confirmation. */
     val confirmDomain: String? = null,
 )
-
-object ListsPresenter {
-    const val FILTER_THRESHOLD = 20
-
-    /** "VIP · n"; plain names until the counts are known. */
-    fun labels(values: Map<ListKind, List<String>>): List<String> = listOf(
-        ListKind.VIP to "VIP", ListKind.MUTED to "Silenciados", ListKind.PATTERNS to "Patrones",
-    ).map { (kind, name) -> values[kind]?.let { "$name · ${it.size}" } ?: name }
-
-    fun rows(kind: ListKind, values: List<String>, filter: String): List<ListRow> {
-        val needle = filter.trim().lowercase(Locale.ROOT)
-        return values
-            .filter { needle.isEmpty() || it.lowercase(Locale.ROOT).contains(needle) }
-            .map { ListRow(it, if (kind == ListKind.MUTED) ListValueValidator.hint(it) else null) }
-    }
-}
 
 /**
  * Listas: three lists loaded together, one tab visible. [initialTab] is the route argument.
@@ -108,7 +96,8 @@ class ListsViewModel(
 
     override fun onCleared() = release()
 
-    fun release() {
+    @VisibleForTesting
+    internal fun release() {
         registration.close()
         channel.close()
     }
@@ -255,15 +244,7 @@ class ListsViewModel(
         publish()
     }
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
-    private fun Throwable.loadError(): LoadError = (this as? ApiException)?.error?.toLoadError() ?: LoadError.Unexpected
 
     /** Caller holds [lock]. */
     private fun publish() {

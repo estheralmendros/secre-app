@@ -221,8 +221,28 @@ class AlarmDismissHeuristicTest {
 
     // onRefresh
     @Test fun refreshNeverSendsAndTracksTheCurrentAlarm() {
-        val m = h.onRefresh(mem(tracked = at(7, 0)), at(7, 2), at(9, 0))
+        val m = h.onRefresh(mem(tracked = at(7, 0)), at(8, 2), at(9, 0))
         assertEquals(at(9, 0), m.tracked)
+    }
+
+    @Test fun refreshRightAfterTheRingKeepsTrackedSoTheDismissalIsStillDetected() {
+        // Cold start by AlarmReceiver: the refresh must not overwrite the alarm that just rang.
+        val refreshed = h.onRefresh(mem(tracked = at(7, 0)), at(7, 2), at(9, 0))
+        assertEquals(at(7, 0), refreshed.tracked)
+        val r = h.onChange(refreshed, at(7, 2), null)
+        assertEquals(at(7, 0), r.send)
+    }
+
+    @Test fun refreshOutsideTheRingWindowRelearns() {
+        assertEquals(at(9, 0), h.onRefresh(mem(tracked = at(7, 0)), at(7, 31), at(9, 0)).tracked)
+        assertEquals(at(9, 0), h.onRefresh(mem(tracked = at(8, 0)), at(7, 59), at(9, 0)).tracked)
+    }
+
+    @Test fun staleOriginalDoesNotLeaveTrackedStale() {
+        // Rows 4/5 blocked by a stale original: the last fallback must still re-learn the alarm.
+        val r = h.onChange(mem(tracked = at(8, 0), original = at(5, 0)), at(7, 50), at(8, 5))
+        assertNull(r.send)
+        assertEquals(mem(tracked = at(8, 5)), r.memory)
     }
 
     @Test fun refreshDropsAStaleChain() {

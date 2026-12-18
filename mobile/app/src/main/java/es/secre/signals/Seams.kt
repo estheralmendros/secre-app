@@ -57,6 +57,9 @@ interface SignalQueue {
 
     /** "Enviar ahora": enqueues the send worker expedited. */
     fun sendNow()
+
+    /** Pairing or the master switch came back on: forget a 401 pause and replay the queue. */
+    suspend fun onSessionRestored() {}
 }
 
 object EmptySignalQueue : SignalQueue {

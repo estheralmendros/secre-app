@@ -285,9 +285,9 @@ private fun IdField(state: RuleEditorUiState, onChange: (String) -> Unit) {
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = idLabel },
             )
         }
-        state.idMessage?.let {
+        state.idProblem.messageRes()?.let {
             Text(
-                it,
+                stringResource(it),
                 style = SecreType.bodySmall,
                 color = colors.onSurface,
                 modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -310,6 +310,7 @@ private fun CodeEditor(value: TextFieldValue, onChange: (TextFieldValue) -> Unit
     val lineDp = with(density) { CODE_LINE_HEIGHT.toDp() }
     val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = CODE_FONT_SIZE, lineHeight = CODE_LINE_HEIGHT, color = colors.onSurface)
     val lines = value.text.count { it == '\n' } + 1
+    val gutter = remember(lines) { (1..lines).joinToString("\n") }
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
 
@@ -333,7 +334,7 @@ private fun CodeEditor(value: TextFieldValue, onChange: (TextFieldValue) -> Unit
             }
             Row(Modifier.padding(vertical = 12.dp)) {
                 Column(Modifier.width(44.dp).padding(end = 8.dp), horizontalAlignment = Alignment.End) {
-                    repeat(lines) { Text("${it + 1}", style = style.copy(color = colors.onSurfaceVariant), maxLines = 1) }
+                    Text(gutter, style = style.copy(color = colors.onSurfaceVariant), textAlign = TextAlign.End)
                 }
                 Box(Modifier.weight(1f).horizontalScroll(hScroll)) {
                     BasicTextField(

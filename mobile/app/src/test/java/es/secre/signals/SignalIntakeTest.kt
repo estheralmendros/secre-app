@@ -71,10 +71,17 @@ class SignalIntakeTest {
     }
 
     @Test fun alarmRefreshNeverSends() = runBlocking {
-        store.alarmRefresh(at(11, 59), at(6, 0), AlarmDismissHeuristic())
+        store.alarmRefresh(at(10, 0), at(6, 0), AlarmDismissHeuristic())
         intake.onAlarmRefresh(null)
         assertEquals(emptyList<QueuedSignal>(), store.snapshot().queue)
         assertNull(store.snapshot().alarm.tracked)
+    }
+
+    @Test fun refreshAtColdStartThenChangeRightAfterTheRingStillSendsTheDismissal() = runBlocking {
+        store.alarmRefresh(at(11, 59), at(6, 0), AlarmDismissHeuristic())
+        intake.onAlarmRefresh(at(18, 0)) // process cold-started by the alarm broadcast, next alarm already tomorrow's
+        intake.onAlarmChanged(at(18, 0))
+        assertEquals(listOf(SignalTypes.ALARM_DISMISSED), store.snapshot().queue.map { it.type })
     }
 
     @Suppress("unused") private val unused: Instant? = null

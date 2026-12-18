@@ -7,6 +7,7 @@ import es.secre.core.api.ContextMode
 import es.secre.core.api.ContextRow
 import es.secre.core.api.ModeDef
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
 import java.time.Clock
@@ -43,8 +44,8 @@ class ModeViewModelTest {
         ModeDef("no-molestar", "high", listOf("no molestar")),
     )
 
-    private fun ctx(value: String? = "trabajo", source: String = "auto", override: ContextRow? = null, auto: ContextRow? = null, capped: Boolean = false) =
-        ContextDto(mode = ContextMode(value = value, source = source, override = override, auto = auto), modes = modes, capped = capped)
+    private fun ctx(value: String? = "trabajo", source: String = "auto", override: ContextRow? = null, auto: ContextRow? = null, capped: Boolean = false, maxHours: Int = 12) =
+        ContextDto(mode = ContextMode(value = value, source = source, override = override, auto = auto), modes = modes, capped = capped, overrideMaxHours = maxHours)
 
     private class FakeData : ModeData {
         var context: suspend () -> ContextDto = { ContextDto() }
@@ -61,15 +62,6 @@ class ModeViewModelTest {
             clears++
             return clear()
         }
-    }
-
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
     }
 
     private val registration = FakeRegistration()
@@ -124,7 +116,7 @@ class ModeViewModelTest {
         vm.apply()
         advanceUntilIdle()
         assertEquals(listOf("no-molestar" to Instant.parse("2026-12-17T11:00:00Z")), data.sets)
-        assertEquals(ModeEvent.Applied(capped = false), vm.events.first())
+        assertEquals(ModeEvent.Applied(capped = false, maxHours = 12), vm.events.first())
         assertEquals(ModeHeaderKind.MANUAL, vm.state.value.header.kind)
         assertTrue(vm.state.value.canClear)
     }
@@ -132,7 +124,7 @@ class ModeViewModelTest {
     @Test fun maxDurationSendsNullUntilAndCappedIsReported() = runTest {
         val data = FakeData().apply {
             context = { ctx() }
-            set = { m, _ -> ctx(value = m, source = "manual", override = ContextRow(m), capped = true) }
+            set = { m, _ -> ctx(value = m, source = "manual", override = ContextRow(m), capped = true, maxHours = 6) }
         }
         val vm = vm(data)
         advanceUntilIdle()
@@ -140,7 +132,7 @@ class ModeViewModelTest {
         vm.apply()
         advanceUntilIdle()
         assertEquals(listOf("trabajo" to null), data.sets)
-        assertEquals(ModeEvent.Applied(capped = true), vm.events.first())
+        assertEquals(ModeEvent.Applied(capped = true, maxHours = 6), vm.events.first())
     }
 
     @Test fun tomorrowSendsNextEight() = runTest {

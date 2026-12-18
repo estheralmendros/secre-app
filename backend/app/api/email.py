@@ -55,10 +55,6 @@ def get_email(email_id: PathId, conn: sqlite3.Connection = Depends(get_conn)):
     email = store.email_detail(conn, email_id)
     if email is None:
         raise not_found("Correo")
-    values = {"vip": [], "muted": []}
-    for name, value in conn.execute(
-        "SELECT name, value FROM lists WHERE name IN ('vip', 'muted') ORDER BY value"
-    ):
-        values[name].append(value)
+    values = store.vip_muted_values(conn)
     vip, muted = matching_list_values(email["from_addr"], values["vip"], values["muted"])
     return {"email": email, "match": {"vip": vip, "muted": muted}}

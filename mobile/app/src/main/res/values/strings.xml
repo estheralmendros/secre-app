@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Secre</string>
-    <string name="placeholder_title">Secre</string>
     <string name="placeholder_message">Esta pantalla llega pronto.</string>
 
     <!-- Navigation -->
@@ -21,12 +20,7 @@
     <string name="screen_lists">Listas</string>
     <string name="screen_email">Correo</string>
     <string name="screen_related_mail">Correos relacionados</string>
-    <string name="screen_rule_editor">Regla</string>
     <string name="screen_run_history">Historial</string>
-    <string name="screen_pairing">Emparejar</string>
-    <string name="screen_unpaired">Sin emparejar</string>
-    <string name="sheet_voice">Dictar</string>
-    <string name="sheet_mode">Modo</string>
 
     <!-- Components -->
     <string name="voice_fab">Dictar</string>
@@ -65,6 +59,7 @@
     <string name="pairing_error_unhealthy">La Pi responde, pero tiene un problema. No he gastado el código; inténtalo en un momento.</string>
     <string name="pairing_error_busy">El asistente está ocupado; inténtalo de nuevo.</string>
     <string name="pairing_error_scanner">No he podido abrir el escáner. Introduce el código a mano.</string>
+    <string name="pairing_error_storage">No he podido guardar el emparejamiento de forma segura en este teléfono. Genera otro código e inténtalo de nuevo.</string>
     <string name="pairing_error_unexpected">La Pi respondió algo inesperado. Inténtalo de nuevo.</string>
 
     <!-- Unpaired -->
@@ -272,7 +267,6 @@
     <string name="history_late">Con retraso</string>
     <string name="history_load_more_failed">No he podido cargar más ejecuciones.</string>
     <string name="history_event_label">Evento</string>
-    <string name="history_actions_label">Acciones</string>
     <string name="history_expanded">Expandido</string>
     <string name="history_collapsed">Contraído</string>
     <string name="history_no_actions">Sin acciones registradas.</string>
@@ -323,9 +317,9 @@
     <string name="settings_signals_last">Última enviada: %1$s</string>
     <string name="settings_signals_paused_pair">Pausado: el teléfono no está emparejado</string>
     <string name="settings_signals_paused_pi">Esperando conexión con la Pi</string>
-    <string name="settings_signals_error_ssid">No puedo leer el nombre de la Wi-Fi: necesito la ubicaci�n �Permitir siempre� y la ubicaci�n del sistema activada.</string>
-    <string name="settings_signals_error_geofence">La ubicaci�n del sistema est� desactivada</string>
-    <string name="widget_dictate_label">Secre � Dictar</string>
+    <string name="settings_signals_error_ssid">No puedo leer el nombre de la Wi-Fi: necesito la ubicación «Permitir siempre» y la ubicación del sistema activada.</string>
+    <string name="settings_signals_error_geofence">La ubicación del sistema está desactivada</string>
+    <string name="widget_dictate_label">Secre · Dictar</string>
     <string name="widget_dictate_text">Dictar a Secre</string>
     <string name="widget_dictate_description">Dicta una orden a Secre con un toque</string>
     <string name="shortcut_dictate_short">Dictar</string>
@@ -362,4 +356,85 @@
     <string name="geofence_deleted">Geovalla eliminada.</string>
     <string name="pairing_repair_command" translatable="false">sudo assistant-cli pair --name %1$s</string>
     <string name="pairing_repair_note">El nombre actual sigue en uso hasta que termine el emparejamiento; usa uno nuevo.</string>
+    <!-- Reglas: copy resolved from RulesPresenter -->
+    <string name="rules_subtitle_none">Ninguna regla</string>
+    <plurals name="rules_subtitle_active">
+        <item quantity="one">%1$d de %2$d activa</item>
+        <item quantity="other">%1$d de %2$d activas</item>
+    </plurals>
+    <string name="rules_status_disabled">Desactivada</string>
+    <string name="rules_status_last_ok">Última vez %1$s</string>
+    <string name="rules_status_failed">Falló %1$s</string>
+    <string name="rules_status_tested">Probada %1$s</string>
+    <string name="rules_status_running">Ejecutándose ahora</string>
+    <string name="rules_status_never">Aún no se ha ejecutado</string>
+    <string name="rules_status_with_next">%1$s · próxima %2$s a las %3$s</string>
+    <string name="rules_next_today">hoy</string>
+    <string name="rules_next_tomorrow">mañana</string>
+    <string name="rules_next_date">el %1$s</string>
+    <string name="rules_invalid_at_line">No he podido cargarla (línea %1$d)</string>
+    <string name="rules_invalid">No he podido cargarla</string>
+    <!-- Historial: copy resolved from RunHistoryPresenter -->
+    <string name="history_badge_ok">Hecho</string>
+    <string name="history_badge_error">Falló</string>
+    <string name="history_badge_dry_run">En prueba</string>
+    <string name="history_badge_no_match">No se aplicó</string>
+    <string name="history_badge_skipped">Omitida</string>
+    <string name="history_badge_running">En curso</string>
+    <string name="history_suppressed_by_mode">Silenciado por el modo %1$s</string>
+    <string name="history_suppressed_by_current">Silenciado por el modo actual</string>
+    <string name="history_skipped_by">Tuvo prioridad «%1$s»</string>
+    <string name="history_event_default_type">evento</string>
+    <string name="history_event_line">%1$s · %2$s</string>
+    <string name="history_action_done">hecha</string>
+    <string name="history_action_would_run">habría hecho</string>
+    <string name="history_action_failed">falló</string>
+    <string name="history_action_suppressed">silenciada</string>
+    <string name="history_action_unknown">—</string>
+    <string name="history_action_line">%1$s · %2$s</string>
+    <string name="pairing_name_placeholder" translatable="false">&lt;nombre&gt;</string>
+    <!-- Ajustes: copy resolved from SettingsPresenter -->
+    <string name="settings_paired_on">Emparejado el %1$s</string>
+    <string name="settings_device_seen">Visto %1$s</string>
+    <string name="settings_device_no_activity">Sin actividad todavía</string>
+    <string name="settings_device_revoked_on">Revocado el %1$s</string>
+    <string name="settings_geofence_detail">Radio %1$d m · %2$s</string>
+    <string name="settings_geofence_hint">%1$s: sin geovalla en este teléfono</string>
+    <string name="settings_network_mapping_both">→ red %1$s · lugar %2$s</string>
+    <string name="settings_network_mapping_name">→ red %1$s</string>
+    <string name="settings_network_mapping_place">→ lugar %1$s</string>
+    <string name="settings_network_mapping_none">→</string>
+    <string name="settings_config_error">context.yml tiene un error; la Pi usa la última versión válida.</string>
+    <string name="settings_config_error_line">context.yml tiene un error (línea %1$d); la Pi usa la última versión válida.</string>
+    <string name="settings_queue_none">Nada pendiente</string>
+    <string name="settings_queue_pending">Pendientes: %1$d</string>
+    <string name="settings_queue_pending_oldest">Pendientes: %1$d (la más antigua %2$s)</string>
+    <string name="settings_last_sent_item">%1$s %2$s</string>
+    <string name="settings_last_sent_wifi">Wi-Fi «%1$s»</string>
+    <string name="settings_last_sent_enter">Entrada en «%1$s»</string>
+    <string name="settings_last_sent_exit">Salida de «%1$s»</string>
+    <string name="settings_last_sent_alarm">Alarma apagada</string>
+    <string name="settings_last_sent_other">Señal</string>
+    <string name="settings_networks_unavailable">No he podido cargar las redes Wi-Fi de la Pi.</string>
+    <string name="settings_licenses_title">Plus Jakarta Sans · SIL Open Font License 1.1</string>
+    <!-- Detalle de correo: copy resolved from EmailDetailPresenter -->
+    <string name="email_level_vip">VIP</string>
+    <string name="email_level_noise">Ruido</string>
+    <string name="email_level_normal">Normal</string>
+    <string name="email_state_inbox">En la bandeja de entrada</string>
+    <string name="email_state_moved">Movido a %1$s el %2$s</string>
+    <string name="email_state_archived">Archivado el %1$s</string>
+    <string name="email_digest_pending">Pendiente del próximo resumen</string>
+    <string name="email_digest_included">Incluido en el resumen del %1$s</string>
+    <string name="email_duplicate">Duplicado de otro correo</string>
+    <!-- Listas: tab names resolved from ListsPresenter -->
+    <string name="lists_tab_vip">VIP</string>
+    <string name="lists_tab_muted">Silenciados</string>
+    <string name="lists_tab_patterns">Patrones</string>
+    <string name="lists_tab_with_count">%1$s · %2$d</string>
+    <!-- Editor: id problems -->
+    <string name="editor_id_error_format">Solo minúsculas, números y guiones; hasta 64 caracteres</string>
+    <string name="editor_id_error_exists">Ya existe una regla con ese id</string>
+    <string name="editor_id_error_reserved">Ese id está reservado</string>
+    <string name="search_mic_stop">Dejar de dictar</string>
 </resources>

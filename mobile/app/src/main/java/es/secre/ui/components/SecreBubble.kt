@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -22,7 +23,13 @@ import es.secre.ui.theme.SecreType
 
 /** Secre's avatar (smiley on accent) plus a speech bubble, read by TalkBack as one node. */
 @Composable
-fun SecreBubble(text: AnnotatedString, modifier: Modifier = Modifier, small: Boolean = false) {
+fun SecreBubble(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    small: Boolean = false,
+    /** `surface` on screens; inside sheets (also `surface`) pass `background` or `surfaceChip` so the bubble keeps its shape. */
+    container: Color = LocalSecreColors.current.surface,
+) {
     val colors = LocalSecreColors.current
     Row(
         modifier.semantics(mergeDescendants = true) {},
@@ -50,7 +57,7 @@ fun SecreBubble(text: AnnotatedString, modifier: Modifier = Modifier, small: Boo
             modifier = Modifier
                 .weight(1f, fill = false)
                 .clip(SecreShapes.bubble)
-                .background(colors.surface)
+                .background(container)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }

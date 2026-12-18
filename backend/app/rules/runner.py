@@ -139,17 +139,14 @@ class RuleRunner:
             return
         event_id = await self._write(insert_rule_event, event, now_utc)
         late = bool(event.data.get("late", False))
-        for outcome in plan.outcomes:
-            try:
-                await self._record(outcome, event, event_id, now_utc, now, late, ctx.extras)
-            except Exception:
-                log.exception("recording rule=%s failed for event %s", outcome.rule.id, event.type)
-
-    async def _record(self, outcome: RuleOutcome, event, event_id, now_utc, now, late, extras) -> None:
         try:
-            await self._record_outcome(outcome, event, event_id, now_utc, now, late, extras)
+            for outcome in plan.outcomes:
+                try:
+                    await self._record_outcome(outcome, event, event_id, now_utc, now, late, ctx.extras)
+                except Exception:
+                    log.exception("recording rule=%s failed for event %s", outcome.rule.id, event.type)
         finally:
-            touch_from(self._app.state.services, "runs")
+            touch_from(self._app.state.services, "runs")  # once: the feed coalesces anyway
 
     async def _record_outcome(
         self, outcome: RuleOutcome, event, event_id, now_utc, now, late, extras

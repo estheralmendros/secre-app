@@ -7,6 +7,7 @@ import es.secre.core.api.EmailFull
 import es.secre.core.api.ListChangeResult
 import es.secre.core.api.ListMatch
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.core.time.ClockTimes
 import es.secre.ui.common.LoadError
@@ -62,15 +63,6 @@ class EmailDetailViewModelTest {
             if (change.list == "muted") match = match.copy(muted = (match.muted + change.add) - change.remove.toSet())
             return ListChangeResult(change.list, emptyList(), change.add, change.remove)
         }
-    }
-
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
     }
 
     private val registration = FakeRegistration()

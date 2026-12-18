@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -43,7 +44,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import es.secre.AppGraph
 import es.secre.R
 import es.secre.nav.LocalSnackbarHost
-import es.secre.ui.common.LoadError
+import es.secre.ui.common.rememberLoadErrorText
 import es.secre.ui.common.text
 import es.secre.ui.components.BannerSlot
 import es.secre.ui.components.PillButton
@@ -78,9 +79,7 @@ fun ListsScreen(graph: AppGraph, tab: String?, onBack: () -> Unit) {
     val removed = stringResource(R.string.lists_removed)
     val undoLabel = stringResource(R.string.inbox_undo)
     val undone = stringResource(R.string.inbox_undone)
-    val noNetwork = stringResource(R.string.load_error_no_network)
-    val unreachable = stringResource(R.string.load_error_unreachable)
-    val unexpected = stringResource(R.string.load_error_unexpected)
+    val loadErrorText = rememberLoadErrorText()
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
@@ -95,12 +94,7 @@ fun ListsScreen(graph: AppGraph, tab: String?, onBack: () -> Unit) {
                 }
                 ListsEvent.Undone -> snackbar.showSnackbar(undone, duration = SnackbarDuration.Short)
                 is ListsEvent.Failed -> snackbar.showSnackbar(
-                    when (val e = event.error) {
-                        is LoadError.Message -> e.text
-                        LoadError.NoNetwork -> noNetwork
-                        LoadError.Unreachable -> unreachable
-                        LoadError.Unexpected -> unexpected
-                    },
+                    loadErrorText(event.error),
                     duration = SnackbarDuration.Short,
                 )
             }
@@ -117,7 +111,7 @@ private fun ListsContent(state: ListsUiState, vm: ListsViewModel, onBack: () -> 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         SecondaryHeader(stringResource(R.string.screen_lists), onBack)
         SegmentedControl(
-            options = state.labels,
+            options = state.labels.map { it.text() },
             selected = ListKind.entries.indexOf(state.tab),
             onSelect = { vm.selectTab(ListKind.entries[it]) },
             modifier = Modifier.padding(horizontal = SecreDimens.screenX, vertical = 4.dp),
@@ -233,7 +227,7 @@ private fun TextBox(
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, imeAction = ime, autoCorrectEnabled = false),
             keyboardActions = KeyboardActions(onDone = { onDone() }, onSearch = { onDone() }),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint },
         )
     }
 }

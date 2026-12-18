@@ -29,7 +29,6 @@ data class QueuedSignal(
     val type: String,
     @Serializable(with = InstantSerializer::class) val ts: Instant,
     val data: JsonObject,
-    val attempts: Int = 0,
 )
 
 /** `LastSent.key`: the ssid for Wi-Fi, the place for geofences, null otherwise. */

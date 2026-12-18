@@ -1,8 +1,5 @@
 package es.secre.core.net
 
-import java.time.Clock
-import java.time.Instant
-import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionMonitorTest {
-    private val m = ConnectionMonitor(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC))
+    private val m = ConnectionMonitor()
     private val fail = ConnInput.Health(HealthResult.Failed("x"))
     private val ok = ConnInput.Health(HealthResult.Ok)
     private val up = ConnInput.Network(hasInternetNetwork = true, hasVpn = true)
@@ -100,6 +97,15 @@ class ConnectionMonitorTest {
         val d = m.on(ConnInput.RequestFailed)
         assertFalse(d.probeNow)
         assertEquals(Conn.TAILSCALE_OFF, d.state)
+    }
+
+    @Test fun requestFailedInTheBackgroundNeverProbes() {
+        foregroundOnline()
+        m.on(ok)
+        m.on(ConnInput.Background)
+        val d = m.on(ConnInput.RequestFailed)
+        assertFalse(d.probeNow)
+        assertNull(d.nextProbeInMs)
     }
 
     @Test fun degradedIsPiError() {

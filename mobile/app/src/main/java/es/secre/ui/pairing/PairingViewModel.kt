@@ -14,6 +14,9 @@ import es.secre.core.auth.ServerUrlMemory
 import java.time.Clock
 import java.time.Duration
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +33,7 @@ sealed interface PairingError {
     data object PiUnhealthy : PairingError
     data object Busy : PairingError
     data object ScannerUnavailable : PairingError
+    data object StorageFailed : PairingError
     data object Unexpected : PairingError
 }
 
@@ -53,6 +57,10 @@ data class PairingUiState(
     val lockedMinutes: Int get() = (lockedSeconds + 59) / 60
 }
 
+sealed interface PairingEvent {
+    data class Paired(val deviceName: String) : PairingEvent
+}
+
 /** Re-pairing: [oldDeviceId] is revoked (with the new token) once the new pairing works; [suggestedName] is free. */
 data class RePairPlan(val oldDeviceId: Long, val suggestedName: String, val flow: RePair)
 
@@ -61,13 +69,16 @@ class PairingViewModel(
     private val urlMemory: ServerUrlMemory,
     private val clock: Clock,
     private val rePair: RePairPlan? = null,
-    private val onPaired: (deviceName: String) -> Unit,
 ) : ViewModel() {
     private val _state = MutableStateFlow(
         PairingUiState(deviceName = rePair?.suggestedName.orEmpty(), rePair = rePair != null),
     )
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
     private var lockJob: Job? = null
+
+    /** One-shot: the screen navigates (it owns the live NavController, which a ViewModel must not capture). */
+    private val channel = Channel<PairingEvent>(Channel.UNLIMITED)
+    val events: Flow<PairingEvent> = channel.receiveAsFlow()
 
     init {
         viewModelScope.launch {
@@ -113,7 +124,7 @@ class PairingViewModel(
             when (out) {
                 is PairOutcome.Paired -> {
                     _state.update { it.copy(busy = false, code = "") }
-                    onPaired(out.pairing.deviceName)
+                    channel.trySend(PairingEvent.Paired(out.pairing.deviceName))
                 }
                 is PairOutcome.Failed -> applyFailure(out.failure)
             }
@@ -127,6 +138,7 @@ class PairingViewModel(
             is PairFailure.Locked -> PairingError.Message(f.message)
             is PairFailure.Rejected -> PairingError.Message(f.message)
             PairFailure.PiUnhealthy -> PairingError.PiUnhealthy
+            PairFailure.StorageFailed -> PairingError.StorageFailed
             is PairFailure.Network -> when (f.error) {
                 ApiError.NoNetwork -> PairingError.NoNetwork
                 ApiError.Unreachable -> PairingError.Unreachable
@@ -152,5 +164,9 @@ class PairingViewModel(
             }
             _state.update { it.copy(lockedSeconds = 0) }
         }
+    }
+
+    override fun onCleared() {
+        channel.close()
     }
 }

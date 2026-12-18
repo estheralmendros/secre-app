@@ -56,7 +56,7 @@ import es.secre.core.speech.AndroidDictation
 import es.secre.nav.LocalSnackbarHost
 import es.secre.signals.SignalErrors
 import es.secre.signals.SignalPause
-import es.secre.ui.common.LoadError
+import es.secre.ui.common.rememberLoadErrorText
 import es.secre.ui.common.text
 import es.secre.ui.components.AvatarTile
 import es.secre.ui.components.Badge
@@ -147,13 +147,15 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onRePair: (oldDeviceId: 
     val state by vm.state.collectAsStateWithLifecycle()
     val saved = stringResource(R.string.geofence_saved)
     val deleted = stringResource(R.string.geofence_deleted)
+    val revokedDone = stringResource(R.string.settings_revoked_done)
+    val loadErrorText = rememberLoadErrorText()
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
                 is SettingsEvent.Revoked ->
-                    snackbar.showSnackbar(context.getString(R.string.settings_revoked_done, event.name), duration = SnackbarDuration.Short)
-                is SettingsEvent.RevokeFailed -> snackbar.showSnackbar(event.error.message(context), duration = SnackbarDuration.Short)
-                is SettingsEvent.UnpairFailed -> snackbar.showSnackbar(event.error.message(context), duration = SnackbarDuration.Short)
+                    snackbar.showSnackbar(String.format(revokedDone, event.name), duration = SnackbarDuration.Short)
+                is SettingsEvent.RevokeFailed -> snackbar.showSnackbar(loadErrorText(event.error), duration = SnackbarDuration.Short)
+                is SettingsEvent.UnpairFailed -> snackbar.showSnackbar(loadErrorText(event.error), duration = SnackbarDuration.Short)
                 is SettingsEvent.RePair -> onRePair(event.oldDeviceId, event.suggestedName)
                 SettingsEvent.GeofenceSaved -> snackbar.showSnackbar(saved, duration = SnackbarDuration.Short)
                 SettingsEvent.GeofenceDeleted -> snackbar.showSnackbar(deleted, duration = SnackbarDuration.Short)
@@ -188,13 +190,6 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onRePair: (oldDeviceId: 
             onCancel = vm::cancelUnpair,
         )
     }
-}
-
-private fun LoadError.message(context: Context): String = when (this) {
-    is LoadError.Message -> text
-    LoadError.NoNetwork -> context.getString(R.string.load_error_no_network)
-    LoadError.Unreachable -> context.getString(R.string.load_error_unreachable)
-    LoadError.Unexpected -> context.getString(R.string.load_error_unexpected)
 }
 
 @Composable
@@ -313,7 +308,7 @@ private fun PairingSection(state: SettingsUiState, vm: SettingsViewModel) {
                 style = SecreType.body,
                 color = colors.onSurface,
             )
-            MutedText(p.pairedOn)
+            MutedText(p.pairedOn.text())
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -341,7 +336,7 @@ private fun DevicesSection(state: SettingsUiState, vm: SettingsViewModel) {
                 container = colors.sky,
                 content = colors.onSky,
                 title = d.name,
-                subtitle = d.seen,
+                subtitle = d.seen.text(),
                 titleBadge = if (d.current) stringResource(R.string.settings_this_phone) else null,
                 trailing = if (d.current) {
                     null
@@ -352,12 +347,14 @@ private fun DevicesSection(state: SettingsUiState, vm: SettingsViewModel) {
         }
         if (devices.revoked.isNotEmpty()) {
             val expanded = state.revokedExpanded
+            val expandedText = stringResource(R.string.history_expanded)
+            val collapsedText = stringResource(R.string.history_collapsed)
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = vm::toggleRevoked)
-                    .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" },
+                    .semantics { stateDescription = if (expanded) expandedText else collapsedText },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -369,7 +366,7 @@ private fun DevicesSection(state: SettingsUiState, vm: SettingsViewModel) {
             }
             if (expanded) {
                 devices.revoked.forEach { d ->
-                    TileRow(R.drawable.ic_phone, colors.surfaceChip, colors.onSurfaceVariant, d.name, subtitle = d.revoked)
+                    TileRow(R.drawable.ic_phone, colors.surfaceChip, colors.onSurfaceVariant, d.name, subtitle = d.revoked.text())
                 }
             }
         }
@@ -387,7 +384,7 @@ private fun PlacesSection(state: SettingsUiState, vm: SettingsViewModel) {
                 container = colors.mint,
                 content = colors.onMint,
                 title = g.place,
-                subtitle = g.detail,
+                subtitle = g.detail.text(),
                 modifier = Modifier.clickable(role = Role.Button) { vm.openEditor(g.place) },
                 below = if (g.unknownToPi) {
                     { WarningLine(stringResource(R.string.settings_place_unknown)) }
@@ -396,7 +393,7 @@ private fun PlacesSection(state: SettingsUiState, vm: SettingsViewModel) {
                 },
             )
         }
-        state.hints.forEach { MutedText(it, Modifier.heightIn(min = 32.dp).padding(vertical = 4.dp)) }
+        state.hints.forEach { MutedText(it.text(), Modifier.heightIn(min = 32.dp).padding(vertical = 4.dp)) }
         TextAction(stringResource(R.string.settings_add_place), { vm.openEditor(null) })
         MutedText(stringResource(R.string.settings_places_note))
     }
@@ -407,13 +404,13 @@ private fun NetworksSection(state: SettingsUiState) {
     val colors = LocalSecreColors.current
     SectionCard(stringResource(R.string.settings_section_networks)) {
         when {
-            !state.networksLoaded -> MutedText(stringResource(R.string.settings_devices_unavailable))
+            !state.networksLoaded -> MutedText(stringResource(R.string.settings_networks_unavailable))
             state.networks.isEmpty() -> MutedText(stringResource(R.string.settings_networks_empty))
             else -> state.networks.forEach {
-                TileRow(R.drawable.ic_wifi, colors.lilac, colors.onLilac, it.ssid, subtitle = it.mapping)
+                TileRow(R.drawable.ic_wifi, colors.lilac, colors.onLilac, it.ssid, subtitle = it.mapping.text())
             }
         }
-        state.configError?.let { WarningLine(it) }
+        state.configError?.let { WarningLine(it.text()) }
         MutedText(stringResource(R.string.settings_networks_footer))
     }
 }
@@ -480,8 +477,8 @@ private fun PermissionAction.label(): Int = when (this) {
 private fun SignalsSection(state: SettingsUiState, vm: SettingsViewModel) {
     val colors = LocalSecreColors.current
     SectionCard(stringResource(R.string.settings_section_signals)) {
-        Text(state.queue.pending, style = SecreType.body, color = colors.onSurface)
-        state.queue.lastSent?.let { MutedText(stringResource(R.string.settings_signals_last, it)) }
+        Text(state.queue.pending.text(), style = SecreType.body, color = colors.onSurface)
+        state.queue.lastSent?.let { MutedText(stringResource(R.string.settings_signals_last, it.text())) }
         state.queue.pause?.let {
             MutedText(
                 stringResource(if (it == SignalPause.NOT_PAIRED) R.string.settings_signals_paused_pair else R.string.settings_signals_paused_pi),
@@ -522,7 +519,7 @@ private fun LicensesDialog(onClose: () -> Unit) {
     val text = remember { runCatching { context.assets.open("licenses/OFL.txt").bufferedReader().use { it.readText() } }.getOrDefault("") }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Plus Jakarta Sans · SIL Open Font License 1.1", style = SecreType.itemTitle) },
+        title = { Text(stringResource(R.string.settings_licenses_title), style = SecreType.itemTitle) },
         text = { Text(text, style = SecreType.meta, fontFamily = FontFamily.Monospace, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextAction(stringResource(R.string.settings_licenses_close), onClose) },
     )

@@ -35,6 +35,8 @@ data class SignalState(
     val geofences: Map<String, GeofenceLast> = emptyMap(),
     @Serializable(with = InstantSerializer::class) val geofenceSyncedAt: Instant? = null,
     val lastWifi: WifiLast? = null,
+    /** Hash of the last fence plan registered successfully (local only; lets an unchanged plan skip re-registration). */
+    val geofencePlanHash: Int? = null,
 )
 
 data class Mutation<R>(val state: SignalState, val result: R)
@@ -98,10 +100,6 @@ suspend fun SignalStore.remove(id: String) {
     mutate { st -> Mutation(st.copy(queue = st.queue.filter { it.id != id }), Unit) }
 }
 
-suspend fun SignalStore.markAttempt(id: String) {
-    mutate { st -> Mutation(st.copy(queue = st.queue.map { if (it.id == id) it.copy(attempts = it.attempts + 1) else it }), Unit) }
-}
-
 suspend fun SignalStore.prune(now: Instant) {
     mutate { st -> Mutation(st.copy(queue = SignalQueuePolicy.prune(st.queue, now)), Unit) }
 }
@@ -115,7 +113,7 @@ suspend fun SignalStore.clearGeofence(place: String) {
 }
 
 suspend fun SignalStore.recordGeofenceSync(now: Instant) {
-    mutate { st -> Mutation(st.copy(geofenceSyncedAt = now), Unit) }
+    mutate { st -> Mutation(st.copy(geofenceSyncedAt = now, geofencePlanHash = null), Unit) }
 }
 
 /** Process-local implementation: test fake and default. */
@@ -153,6 +151,8 @@ class DataStoreSignalStore(private val store: DataStore<Preferences>) : SignalSt
         } catch (_: SerializationException) {
             SignalState()
         } catch (_: IllegalArgumentException) {
+            SignalState()
+        } catch (_: java.time.DateTimeException) {
             SignalState()
         }
 

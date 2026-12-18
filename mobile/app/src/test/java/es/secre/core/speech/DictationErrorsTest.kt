@@ -1,8 +1,6 @@
-package es.secre.ui.search
+package es.secre.core.speech
 
 import android.speech.SpeechRecognizer
-import es.secre.core.speech.DictationError
-import es.secre.core.speech.DictationErrors
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

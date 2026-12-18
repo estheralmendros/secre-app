@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -197,7 +198,7 @@ fun VoiceSheetContent(
 }
 
 @Composable
-private fun Bubble(text: String) = SecreBubble(AnnotatedString(text))
+private fun Bubble(text: String) = SecreBubble(AnnotatedString(text), container = LocalSecreColors.current.background)
 
 @Composable
 private fun UserBubble(text: String) {
@@ -245,6 +246,7 @@ private fun Answered(state: VoiceSheetState.Answered, onSubmit: (String) -> Unit
             }
             append(a.answer.body)
         },
+        container = colors.background,
     )
     if (VoiceAnswerKind.of(a) == VoiceAnswerKind.ERROR) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -283,6 +285,7 @@ private fun TypeField(onSubmit: (String) -> Unit) {
     val colors = LocalSecreColors.current
     var text by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    val typeHint = stringResource(R.string.voice_type_hint)
     LaunchedEffect(Unit) { focus.requestFocus() }
     Box(
         Modifier
@@ -293,7 +296,7 @@ private fun TypeField(onSubmit: (String) -> Unit) {
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (text.isEmpty()) Text(stringResource(R.string.voice_type_hint), style = SecreType.body, color = colors.onSurfaceVariant)
+        if (text.isEmpty()) Text(typeHint, style = SecreType.body, color = colors.onSurfaceVariant)
         BasicTextField(
             value = text,
             onValueChange = { text = it },
@@ -301,7 +304,7 @@ private fun TypeField(onSubmit: (String) -> Unit) {
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSubmit(text) }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = typeHint },
         )
     }
 }

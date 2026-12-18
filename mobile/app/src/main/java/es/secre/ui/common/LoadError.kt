@@ -1,6 +1,8 @@
 package es.secre.ui.common
 
 import es.secre.core.api.ApiError
+import es.secre.core.api.ApiException
+import kotlinx.coroutines.CancellationException
 
 /** Why a screen could not load. [Message] carries the server's Spanish `message`; the rest map to string resources. */
 sealed interface LoadError {
@@ -23,3 +25,15 @@ fun ApiError.toLoadError(): LoadError = when (this) {
     is ApiError.ClientError -> LoadError.Message(message)
     is ApiError.Server -> LoadError.Unexpected
 }
+
+/** Runs [block], turning an [ApiException] into a failed [Result]; cancellation and anything else propagate. */
+suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: ApiException) {
+    Result.failure(e)
+}
+
+/** What a screen shows for a failure from [attempt]. */
+fun Throwable.loadError(): LoadError = (this as? ApiException)?.error?.toLoadError() ?: LoadError.Unexpected

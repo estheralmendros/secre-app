@@ -96,5 +96,34 @@ class GeofenceRequestsTest {
         assertEquals(listOf("hogar"), fences.current.value.map { it.place })
     }
 
+    @Test fun aSecondSyncWithSameFencesWithin24hIsSkipped() = runBlocking {
+        var t = now
+        val ticking = object : Clock() {
+            override fun getZone() = ZoneOffset.UTC
+            override fun withZone(zone: java.time.ZoneId?) = this
+            override fun instant() = t
+        }
+        val m = RegisteringGeofenceManager(fences, signals, registrar, { granted }, ticking)
+        m.sync()
+        t = now.plusSeconds(3600)
+        m.sync()
+        assertEquals(1, registrar.plans.size)
+        assertEquals(now, signals.snapshot().geofenceSyncedAt) // the replay window is not slid by a skipped sync
+        fences.save(oficina)
+        m.sync()
+        assertEquals(2, registrar.plans.size)
+        t = now.plusSeconds(3600 * 26)
+        m.sync()
+        assertEquals(3, registrar.plans.size)
+    }
+
+    @Test fun aFailedRegistrationIsRetriedOnTheNextSync() = runBlocking {
+        registrar.result = GeofenceRegistration.Failed
+        manager.sync()
+        registrar.result = GeofenceRegistration.Ok
+        manager.sync()
+        assertEquals(2, registrar.plans.size)
+    }
+
     @Suppress("unused") private val unused = MutableStateFlow(0)
 }

@@ -75,6 +75,9 @@ class RefreshCoordinator(
     private class Slot(val loader: suspend () -> Unit) {
         var dirty = false
         var lastRun = Long.MIN_VALUE / 4
+
+        /** When the topic was last loaded by anyone (the screen's first load, a user reload, a coordinator run). */
+        var loadedAt = Long.MIN_VALUE / 4
         var job: Job? = null
     }
 
@@ -84,7 +87,8 @@ class RefreshCoordinator(
     private val bucket = TokenBucket(config.bucketCapacity, config.bucketPerMinute, now())
 
     fun register(name: String, loaders: Map<Topic, suspend () -> Unit>): RefreshRegistration {
-        val reg = Registration(name, loaders.mapValues { Slot(it.value) })
+        // The screen runs its own first load around registration: a `refreshAll` right after must not repeat it.
+        val reg = Registration(name, loaders.mapValues { Slot(it.value).also { s -> s.loadedAt = now() } })
         synchronized(lock) { registrations += reg }
         return reg
     }
@@ -93,6 +97,18 @@ class RefreshCoordinator(
         synchronized(lock) {
             for (reg in registrations) for (topic in topics) {
                 val slot = reg.slots[topic] ?: continue
+                slot.dirty = true
+                if (reg.shown) schedule(slot, config.debounceMs)
+            }
+        }
+    }
+
+    /** On (re)connect: marks every topic stale except those loaded within [Config.minIntervalMs] (the first load). */
+    override fun refreshAll() {
+        synchronized(lock) {
+            val t = now()
+            for (reg in registrations) for (slot in reg.slots.values) {
+                if (t - slot.loadedAt < config.minIntervalMs) continue
                 slot.dirty = true
                 if (reg.shown) schedule(slot, config.debounceMs)
             }
@@ -126,6 +142,7 @@ class RefreshCoordinator(
             for (slot in chosen) {
                 try {
                     slot.loader()
+                    synchronized(lock) { slot.loadedAt = now() }
                 } catch (e: ApiException) {
                     synchronized(lock) { slot.dirty = true }
                     throw e
@@ -171,6 +188,7 @@ class RefreshCoordinator(
                 }
                 try {
                     slot.loader()
+                    synchronized(lock) { slot.loadedAt = now() }
                 } catch (e: CancellationException) {
                     synchronized(lock) { slot.job = null }
                     throw e

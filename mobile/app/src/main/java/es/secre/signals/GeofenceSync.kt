@@ -3,6 +3,8 @@ package es.secre.signals
 import java.time.Clock
 import kotlinx.coroutines.flow.first
 
+private val RESYNC_AFTER: java.time.Duration = java.time.Duration.ofHours(24)
+
 enum class GeofenceTransition { ENTER, EXIT }
 
 /** One Play services fence as plain data (the registrar maps it to `com.google.android.gms.location.Geofence`). */
@@ -51,13 +53,19 @@ class RegisteringGeofenceManager(
 ) : GeofenceManager {
     override suspend fun sync() {
         if (!hasPermission()) return
+        val plan = GeofenceRequests.build(fences.geofences.first())
+        val now = clock.instant()
+        val last = signals.snapshot()
+        // Unchanged plan registered under 24 h ago: re-registering would only slide the replay window and wake callbacks.
+        val syncedAt = last.geofenceSyncedAt
+        if (last.geofencePlanHash == plan.hashCode() && syncedAt != null && now < syncedAt + RESYNC_AFTER) return
         // Recorded before registering: INITIAL_TRIGGER_ENTER replays arrive right after.
-        signals.recordGeofenceSync(clock.instant())
-        when (registrar.replaceAll(GeofenceRequests.build(fences.geofences.first()))) {
+        signals.recordGeofenceSync(now)
+        when (registrar.replaceAll(plan)) {
             GeofenceRegistration.Ok ->
                 signals.mutate { st ->
                     val keep = st.lastError != SignalErrors.GEOFENCE_NOT_AVAILABLE
-                    Mutation(if (keep) st else st.copy(lastError = null), Unit)
+                    Mutation((if (keep) st else st.copy(lastError = null)).copy(geofencePlanHash = plan.hashCode()), Unit)
                 }
             GeofenceRegistration.NotAvailable -> signals.setLastError(SignalErrors.GEOFENCE_NOT_AVAILABLE)
             GeofenceRegistration.Failed -> Unit

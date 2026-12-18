@@ -79,6 +79,10 @@ data class EmailItem(
     @SerialName("archived_at") val archivedAt: Instant? = null,
     @SerialName("digest_at") val digestAt: Instant? = null,
     @SerialName("digested_at") val digestedAt: Instant? = null,
+    /** Detail only. */
+    @SerialName("ingested_at") val ingestedAt: Instant? = null,
+    /** Detail only. */
+    @SerialName("duplicate_of") val duplicateOf: Long? = null,
 )
 
 @Serializable
@@ -88,24 +92,8 @@ data class InboxPage(
     val counts: LevelCounts = LevelCounts(),
 )
 
-@Serializable
-data class EmailFull(
-    val id: Long,
-    val account: String = "",
-    @SerialName("from_addr") val fromAddr: String = "",
-    @SerialName("from_name") val fromName: String? = null,
-    val subject: String = "",
-    val level: String = "normal",
-    val reason: String = "",
-    @SerialName("received_at") val receivedAt: Instant? = null,
-    @SerialName("ingested_at") val ingestedAt: Instant? = null,
-    val labels: List<String> = emptyList(),
-    val folder: String? = null,
-    @SerialName("archived_at") val archivedAt: Instant? = null,
-    @SerialName("digest_at") val digestAt: Instant? = null,
-    @SerialName("digested_at") val digestedAt: Instant? = null,
-    @SerialName("duplicate_of") val duplicateOf: Long? = null,
-)
+/** The full message of `GET /emails/{id}` is the list item plus [EmailItem.ingestedAt] and [EmailItem.duplicateOf]. */
+typealias EmailFull = EmailItem
 
 @Serializable
 data class ListMatch(val vip: List<String> = emptyList(), val muted: List<String> = emptyList())

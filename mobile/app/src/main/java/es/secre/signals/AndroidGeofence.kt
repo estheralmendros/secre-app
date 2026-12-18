@@ -22,6 +22,7 @@ private const val GEOFENCE_NOT_AVAILABLE_CODE = 1000
 private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnSuccessListener { cont.resume(it) }
     addOnFailureListener { cont.resumeWithException(it) }
+    addOnCanceledListener { cont.cancel() }
 }
 
 /** `GeofencingClient` over the app's single PendingIntent (prd5 section 3). */

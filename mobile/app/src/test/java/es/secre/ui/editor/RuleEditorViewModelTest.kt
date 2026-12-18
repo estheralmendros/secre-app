@@ -7,6 +7,7 @@ import es.secre.core.api.RuleItem
 import es.secre.core.api.RulePut
 import es.secre.core.api.RulesPage
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
 import kotlinx.coroutines.CompletableDeferred
@@ -44,15 +45,6 @@ class RuleEditorViewModelTest {
             puts += id to yaml
             return put.invoke(id, yaml)
         }
-    }
-
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
     }
 
     private val registration = FakeRegistration()
@@ -148,9 +140,7 @@ class RuleEditorViewModelTest {
         advanceUntilIdle()
         vm.onIdChange("Mala")
         assertEquals(IdProblem.FORMAT, vm.state.value.idProblem)
-        assertEquals("Solo minúsculas, números y guiones; hasta 64 caracteres", vm.state.value.idMessage)
         vm.onIdChange("a")
-        assertEquals("Ya existe una regla con ese id", vm.state.value.idMessage)
         vm.onIdChange("context")
         assertEquals(IdProblem.RESERVED, vm.state.value.idProblem)
         vm.onIdChange("nueva")

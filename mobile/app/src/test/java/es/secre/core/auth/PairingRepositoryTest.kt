@@ -54,6 +54,21 @@ class PairingRepositoryTest {
         assertEquals("/api/v1/auth/pair", server.takeRequest().path)
     }
 
+    @Test fun aKeystoreFailureWhileSavingIsAPairFailureNotACrash() = runBlocking {
+        store.failSave = java.security.GeneralSecurityException("keystore")
+        server.enqueue(json(healthOk))
+        server.enqueue(json("""{"device":{"id":5,"name":"x","created_at":"2026-12-16T07:59:00Z"},"token":"t"}""", 201))
+        assertEquals(PairFailure.StorageFailed, failure(repo.pair(payload, null)))
+        assertNull(store.paired.value)
+    }
+
+    @Test fun anIoFailureWhileSavingIsAPairFailureToo() = runBlocking {
+        store.failSave = java.io.IOException("disk")
+        server.enqueue(json(healthOk))
+        server.enqueue(json("""{"device":{"id":5,"name":"x","created_at":"2026-12-16T07:59:00Z"},"token":"t"}""", 201))
+        assertEquals(PairFailure.StorageFailed, failure(repo.pair(payload, null)))
+    }
+
     @Test fun blankNameIsNotSent() = runBlocking {
         server.enqueue(json(healthOk))
         server.enqueue(json("""{"device":{"id":5,"name":"x","created_at":"2026-12-16T07:59:00Z"},"token":"t"}""", 201))

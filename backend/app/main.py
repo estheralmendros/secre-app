@@ -216,6 +216,7 @@ def create_app(
             await app.state.scheduler.shutdown()
             app.state.loop = None
             app.state.ws_hub.bind_loop(None)
+            await app.state.changes.drain()
             app.state.changes.bind_loop(None)
             if consumer is not None:
                 await _cancel(consumer)

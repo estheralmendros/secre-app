@@ -132,10 +132,10 @@ fun SecreNavHost(navController: NavHostController, start: Any, graph: AppGraph) 
         composable<Pairing> {
             val viewModel: PairingViewModel = viewModel(
                 factory = viewModelFactory {
-                    initializer { PairingViewModel(graph.pairing, graph.serverUrlMemory, graph.clock, onPaired = graph::announcePaired) }
+                    initializer { PairingViewModel(graph.pairing, graph.serverUrlMemory, graph.clock) }
                 },
             )
-            PairingScreen(viewModel)
+            PairingScreen(viewModel, onPaired = graph::announcePaired)
         }
         composable<PairAgain> { entry ->
             val route = entry.toRoute<PairAgain>()
@@ -147,14 +147,18 @@ fun SecreNavHost(navController: NavHostController, start: Any, graph: AppGraph) 
                             graph.serverUrlMemory,
                             graph.clock,
                             rePair = RePairPlan(route.oldDeviceId, route.name, RePair(graph.pairing, graph.api::revokeDevice)),
-                        ) { name ->
-                            graph.announcePaired(name)
-                            navController.popBackStack(Settings, inclusive = false)
-                        }
+                        )
                     }
                 },
             )
-            PairingScreen(viewModel, onBack = back)
+            PairingScreen(
+                viewModel,
+                onPaired = { name ->
+                    graph.announcePaired(name)
+                    navController.popBackStack(Settings, inclusive = false)
+                },
+                onBack = back,
+            )
         }
         composable<Unpaired> { entry ->
             UnpairedScreen(UnpairedUiState.from(entry.toRoute<Unpaired>().reason)) {

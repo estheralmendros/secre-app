@@ -54,6 +54,8 @@ data class SearchUiState(
     val kind: SearchKind = SearchKind.ALL,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
+    /** The last page request failed: the screen offers "Reintentar". */
+    val loadMoreFailed: Boolean = false,
     val problem: SearchProblem? = null,
     val hits: List<SearchHit> = emptyList(),
     val hasMore: Boolean = false,
@@ -75,6 +77,7 @@ class SearchViewModel(
     private var hasMore = false
     private var loading = false
     private var loadingMore = false
+    private var loadMoreFailed = false
     private var problem: SearchProblem? = null
     private var searched = false
     private var searchedQuery = ""
@@ -117,6 +120,7 @@ class SearchViewModel(
         moreJob?.cancel()
         tapJob?.cancel()
         loadingMore = false
+        loadMoreFailed = false
         val q = query.trim()
         if (q.length < MIN_QUERY) {
             hits = emptyList()
@@ -155,10 +159,14 @@ class SearchViewModel(
         }
     }
 
+    /** "Reintentar" under a failed page. */
+    fun retryLoadMore() = onVisibleIndex(Int.MAX_VALUE)
+
     /** Index of the last visible hit; loads the next page 5 items before the end. */
     fun onVisibleIndex(index: Int) {
         if (!hasMore || loading || loadingMore || index < hits.size - LOAD_MORE_DISTANCE) return
         loadingMore = true
+        loadMoreFailed = false
         publish()
         val q = searchedQuery
         val chip = kind
@@ -172,6 +180,7 @@ class SearchViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
+                loadMoreFailed = true
                 channel.trySend(SearchEvent.Failed(e.error.toLoadError()))
             }
             loadingMore = false
@@ -281,7 +290,7 @@ class SearchViewModel(
     }
 
     private fun snapshot() = SearchUiState(
-        query, kind, loading, loadingMore, problem, hits, hasMore, searched, searchedQuery, dictating,
+        query, kind, loading, loadingMore, loadMoreFailed, problem, hits, hasMore, searched, searchedQuery, dictating,
     )
 
     companion object {

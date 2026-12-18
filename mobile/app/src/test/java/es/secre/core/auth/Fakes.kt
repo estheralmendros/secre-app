@@ -10,7 +10,11 @@ class FakeTokenStore(initial: Pairing? = null) : TokenStore, ServerUrlMemory {
     val clears = mutableListOf<UnpairReason>()
     private val last = MutableStateFlow<String?>(null)
     override val lastServerUrl = last
-    override suspend fun save(p: Pairing) { state.value = p }
+    var failSave: Exception? = null
+    override suspend fun save(p: Pairing) {
+        failSave?.let { throw it }
+        state.value = p
+    }
     override suspend fun clear(reason: UnpairReason) { clears += reason; state.value = null }
     override fun tokenBlocking(): String? = state.value?.token
     override suspend fun rememberServerUrl(url: String) { last.value = url }

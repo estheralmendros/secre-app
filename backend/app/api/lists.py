@@ -93,5 +93,6 @@ def change_list(
         total = conn.execute("SELECT COUNT(*) FROM lists WHERE name=?", (name,)).fetchone()[0]
         if total > LIST_MAX_VALUES:
             raise validation(f"La lista supera {LIST_MAX_VALUES} valores", "add")
-    request.app.state.changes.touch("lists")
+    if added or removed:
+        request.app.state.changes.touch("lists")
     return {**_values(conn, name), "added": added, "removed": removed}

@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 
 from app.api.deps import get_conn
-from app.api.errors import ApiError
+from app.api.errors import validation
 from app.api.schemas import MAX_ID
 
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
@@ -22,7 +22,7 @@ def _parse_statuses(raw: str) -> list[str]:
     if not all(v in RUN_STATUSES for v in values):
         known = ", ".join(sorted(RUN_STATUSES))
         message = f"«status» admite una lista separada por comas de: {known}."
-        raise ApiError(422, "VALIDATION_ERROR", message, {"fields": {"status": message}})
+        raise validation(message, "status")
     return list(dict.fromkeys(values))
 
 

@@ -21,7 +21,6 @@ class SecreApp : Application() {
             .map { it.isAtLeast(Lifecycle.State.STARTED) }
             .distinctUntilChanged()
         graph.start()
-        graph.registerSignals()
         graph.scope.launch(Dispatchers.Main.immediate) { foreground.collect { graph.foreground.value = it } }
     }
 }

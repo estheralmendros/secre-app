@@ -1,5 +1,6 @@
 package es.secre.signals
 
+import android.util.Log
 import es.secre.core.api.ApiClient
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
@@ -82,9 +83,11 @@ class SendLoop(
             val r = poster.post(next)
             when (SignalQueuePolicy.outcome(r.httpStatus, r.errorCode, r.io)) {
                 SendOutcome.Sent -> store.recordSent(next, clock.instant())
-                SendOutcome.Drop -> store.remove(next.id)
+                SendOutcome.Drop -> {
+                    Log.w("SecreSend", "dropped ${next.type}: HTTP ${r.httpStatus} ${r.errorCode.orEmpty()}")
+                    store.remove(next.id)
+                }
                 SendOutcome.Retry -> {
-                    store.markAttempt(next.id)
                     store.setLastError(SignalErrors.RETRY)
                     return SendLoopResult.RETRY
                 }

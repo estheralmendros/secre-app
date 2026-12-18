@@ -339,6 +339,44 @@ def test_toggle_and_put_responses_include_last_run(paired_client, conn):
     assert again.json()["rule"]["last_run"]["status"] == "running"
 
 
+def test_busy_pool_after_the_write_returns_last_run_null(paired_client, conn, monkeypatch):
+    import contextlib
+
+    from app import db
+    from app.api import rules as rules_api
+
+    @contextlib.asynccontextmanager
+    async def busy(app):
+        raise db.PoolTimeoutError("busy")
+        yield
+
+    monkeypatch.setattr(rules_api, "db_slot", busy)
+    r = paired_client.post("/api/v1/rules/ejemplo-buenos-dias/toggle")
+    assert r.status_code == 200 and r.json()["rule"]["last_run"] is None
+    r = put(paired_client, "manana", sched_rule())
+    assert r.status_code == 201 and r.json()["rule"]["last_run"] is None
+
+
+def test_put_and_toggle_borrow_through_the_db_slot(app, paired_client, monkeypatch):
+    import contextlib
+
+    from app.api import rules as rules_api
+
+    entered = []
+    real = rules_api.db_slot
+
+    @contextlib.asynccontextmanager
+    async def spy(a):
+        entered.append(1)
+        async with real(a):
+            yield
+
+    monkeypatch.setattr(rules_api, "db_slot", spy)
+    paired_client.post("/api/v1/rules/ejemplo-buenos-dias/toggle")
+    put(paired_client, "manana", sched_rule())
+    assert len(entered) == 2
+
+
 def test_listing_rules_reads_last_runs_with_one_query(app, paired_client, conn):
     for i in range(5):
         put(paired_client, f"extra{i}", sched_rule(f"extra{i}"))

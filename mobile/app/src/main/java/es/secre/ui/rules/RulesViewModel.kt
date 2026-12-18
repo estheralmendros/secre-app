@@ -11,6 +11,7 @@ import es.secre.core.live.RefreshRegistration
 import es.secre.core.live.Topic
 import es.secre.domain.ModeNames
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.UiText
 import es.secre.ui.common.toLoadError
 import java.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -27,7 +28,7 @@ import kotlinx.coroutines.launch
 data class RulesUiState(
     val loading: Boolean = true,
     val error: LoadError? = null,
-    val subtitle: String = "",
+    val subtitle: UiText? = null,
     val cards: List<RuleCardUi> = emptyList(),
     val invalid: List<InvalidCardUi> = emptyList(),
     val why: List<WhyRowUi> = emptyList(),
@@ -157,8 +158,8 @@ class RulesViewModel(
                 result.onSuccess { updated -> rules = rules.map { if (it.id == id) updated else it } }
                 publish()
             }
-            result.exceptionOrNull()?.let { e ->
-                channel.trySend(RulesEvent.ToggleFailed((e as ApiException).error.toLoadError()))
+            (result.exceptionOrNull() as? ApiException)?.let { e ->
+                channel.trySend(RulesEvent.ToggleFailed(e.error.toLoadError()))
             }
         }
     }

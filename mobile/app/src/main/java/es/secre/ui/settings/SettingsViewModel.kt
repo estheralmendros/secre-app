@@ -1,7 +1,9 @@
 package es.secre.ui.settings
 
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import es.secre.R
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
 import es.secre.core.api.ContextDto
@@ -18,6 +20,8 @@ import es.secre.signals.SignalQueue
 import es.secre.signals.SignalQueueStatus
 import es.secre.signals.SignalSettings
 import es.secre.ui.common.LoadError
+import es.secre.ui.common.attempt
+import es.secre.ui.common.UiText
 import es.secre.ui.common.toLoadError
 import java.time.Clock
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +36,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-data class PairingUi(val deviceName: String, val serverUrl: String, val pairedOn: String)
+data class PairingUi(val deviceName: String, val serverUrl: String, val pairedOn: UiText)
 
 data class RevokeTarget(val id: Long, val name: String)
 
@@ -62,10 +66,10 @@ data class SettingsUiState(
     val revokedExpanded: Boolean = false,
     val networks: List<NetworkRowUi> = emptyList(),
     val networksLoaded: Boolean = false,
-    val configError: String? = null,
+    val configError: UiText? = null,
     val geofences: List<GeofenceRowUi> = emptyList(),
-    val hints: List<String> = emptyList(),
-    val queue: QueueUi = QueueUi("Nada pendiente", null, null),
+    val hints: List<UiText> = emptyList(),
+    val queue: QueueUi = QueueUi(UiText.Res(R.string.settings_queue_none), null, null),
     val signalsEnabled: Boolean = true,
     val appVersion: String = "",
     val piVersion: String? = null,
@@ -133,7 +137,8 @@ class SettingsViewModel(
 
     override fun onCleared() = release()
 
-    fun release() {
+    @VisibleForTesting
+    internal fun release() {
         registration.close()
         channel.close()
     }
@@ -310,11 +315,14 @@ class SettingsViewModel(
         val h = async { attempt { data.health() } }
         val d = async { attempt { data.devices() } }
         val c = async { attempt { data.context() } }
-        val results = listOf(h.await(), d.await(), c.await())
+        val hr = h.await()
+        val dr = d.await()
+        val cr = c.await()
+        val results = listOf(hr, dr, cr)
         synchronized(lock) {
-            h.getCompleted().getOrNull()?.let { health = it }
-            d.getCompleted().getOrNull()?.let { devices = it }
-            c.getCompleted().getOrNull()?.let { context = it }
+            hr.getOrNull()?.let { health = it }
+            dr.getOrNull()?.let { devices = it }
+            cr.getOrNull()?.let { context = it }
         }
         val failures = results.mapNotNull { it.exceptionOrNull() as? ApiException }
         if (failures.size == results.size) {
@@ -326,13 +334,6 @@ class SettingsViewModel(
         }
     }
 
-    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: ApiException) {
-        Result.failure(e)
-    }
 
     private fun rebuild() {
         synchronized(lock) {

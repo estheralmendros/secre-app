@@ -15,7 +15,9 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -41,7 +43,6 @@ class PairingViewModelTest {
     private lateinit var server: MockWebServer
     private val store = FakeTokenStore()
     private val clock = MutableClock(Instant.parse("2026-12-16T08:00:00Z"))
-    private val paired = mutableListOf<String>()
     private lateinit var vm: PairingViewModel
     private val healthOk = """{"status":"ok","version":"1","db":true,"scheduler":true,"rules":{"loaded":0,"invalid":0}}"""
 
@@ -49,7 +50,7 @@ class PairingViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher())
         server = MockWebServer().apply { start() }
         val api = ApiClient({ null }, store, SecreHttp.create(store, "1"), SecreJson)
-        vm = PairingViewModel(PairingRepository(api, store, store, clock), store, clock) { paired += it }
+        vm = PairingViewModel(PairingRepository(api, store, store, clock), store, clock)
     }
 
     @After fun tearDown() {
@@ -70,6 +71,16 @@ class PairingViewModelTest {
             Thread.sleep(10)
         } while (vm.state.value.busy && System.currentTimeMillis() < deadline)
         advanceUntilIdle()
+    }
+
+    @Test fun aFailedPairingEmitsNoPairedEvent() = runTest {
+        val seen = mutableListOf<PairingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { seen += it } }
+        server.shutdown()
+        vm.onScanned(qr())
+        settle()
+        assertEquals(PairingError.Unreachable, vm.state.value.error)
+        assertTrue(seen.isEmpty())
     }
 
     @Test fun invalidManualInputShowsParserMessageWithoutNetwork() = runTest {
@@ -107,7 +118,6 @@ class PairingViewModelTest {
         assertTrue(vm.state.value.manualVisible)
         assertEquals("ABCD-2345", vm.state.value.code)
         assertFalse(vm.state.value.busy)
-        assertTrue(paired.isEmpty())
     }
 
     @Test fun rePairPrefillsTheSuggestedNameAndKeepsTheOldTokenWhenItFails() = runTest {
@@ -115,7 +125,7 @@ class PairingViewModelTest {
         val api = ApiClient({ null }, store, SecreHttp.create(store, "1"), SecreJson)
         val repo = PairingRepository(api, store, store, clock)
         val plan = RePairPlan(7, "pixel-2", RePair(repo) { api.revokeDevice(it) })
-        val rePairVm = PairingViewModel(repo, store, clock, plan) { paired += it }
+        val rePairVm = PairingViewModel(repo, store, clock, plan)
         advanceUntilIdle()
         assertEquals("pixel-2", rePairVm.state.value.deviceName)
         assertTrue(rePairVm.state.value.rePair)
@@ -130,6 +140,5 @@ class PairingViewModelTest {
         assertEquals(PairingError.Unreachable, rePairVm.state.value.error)
         assertEquals("old_tok", store.tokenBlocking())
         assertEquals("pixel-2", rePairVm.state.value.deviceName)
-        assertTrue(paired.isEmpty())
     }
 }

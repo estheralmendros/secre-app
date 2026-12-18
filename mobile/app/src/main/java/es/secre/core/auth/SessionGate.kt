@@ -48,11 +48,6 @@ class SessionGate(private val tokens: TokenStore, private val scope: CoroutineSc
         }
     }
 
-    /** Non-suspending variant for callbacks (OkHttp listeners). */
-    fun requestUnpair(reason: UnpairReason) {
-        scope.launch { unpair(reason) }
-    }
-
     suspend fun onOutcome(outcome: ApiOutcome) {
         when (outcome) {
             is ApiOutcome.Success -> forbidden.value = null

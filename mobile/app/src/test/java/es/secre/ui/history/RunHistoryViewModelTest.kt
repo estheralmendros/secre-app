@@ -1,5 +1,7 @@
 package es.secre.ui.history
 
+import es.secre.R
+import es.secre.ui.common.UiText
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
 import es.secre.core.api.ContextDto
@@ -9,6 +11,7 @@ import es.secre.core.api.RulesPage
 import es.secre.core.api.RunItem
 import es.secre.core.api.RunsPage
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
 import java.time.Clock
@@ -59,14 +62,6 @@ class RunHistoryViewModelTest {
         override suspend fun context() = context.invoke()
     }
 
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() {}
-    }
-
     private val registration = FakeRegistration()
     private var registered: Map<Topic, suspend () -> Unit> = emptyMap()
 
@@ -75,8 +70,8 @@ class RunHistoryViewModelTest {
         registration
     }
 
-    private fun run(id: Long, rule: String = "a", ts: String = "2026-12-17T07:00:00Z", result: String? = null) = RunItem(
-        id, rule, Instant.parse(ts), "ok", result = result?.let { Json.parseToJsonElement(it) },
+    private fun run(id: Long, rule: String = "a", ts: String = "2026-12-17T07:00:00Z", result: String? = null, status: String = "ok") = RunItem(
+        id, rule, Instant.parse(ts), status, result = result?.let { Json.parseToJsonElement(it) },
         event = Json.parseToJsonElement("""{"type":"email.received"}""").jsonObject,
     )
 
@@ -135,7 +130,7 @@ class RunHistoryViewModelTest {
         advanceUntilIdle()
         val row = vm.state.value.groups.single().rows.single()
         assertEquals("Aviso VIP", row.ruleTitle)
-        assertEquals("Silenciado por el modo casa", row.suppressedLine)
+        assertEquals(UiText.Res(R.string.history_suppressed_by_mode, "casa"), row.suppressedLine)
     }
 
     @Test fun rulesOrContextFailuresAreNotFatal() = runTest {
@@ -227,10 +222,12 @@ class RunHistoryViewModelTest {
         assertEquals(HistoryEvent.LoadMoreFailed(LoadError.Unreachable), vm.events.first())
         assertEquals(30, ids(vm).size)
         assertFalse(vm.state.value.loadingMore)
+        assertTrue(vm.state.value.loadMoreFailed) // the screen shows a "Reintentar" footer
         data.runs = inner
         vm.loadMore()
         advanceUntilIdle()
         assertEquals(60, ids(vm).size)
+        assertFalse(vm.state.value.loadMoreFailed)
     }
 
     // --- filters -------------------------------------------------------------------------------
@@ -347,6 +344,29 @@ class RunHistoryViewModelTest {
         vm.loadMore() // still continues from the older cursor
         advanceUntilIdle()
         assertEquals(Call(null, setOf("ok", "error", "dry_run"), 11, 30), data.calls.last())
+    }
+
+    @Test fun refreshMergesByIdSoARunningRowCompletesAndAnOlderIdAppears() = runTest {
+        val data = FakeData().apply {
+            runs = { RunsPage(listOf(run(5), run(4), run(3, status = "running"), run(1))) }
+        }
+        val vm = vm(data)
+        advanceUntilIdle()
+        assertEquals(UiText.Res(R.string.history_badge_running), vm.state.value.groups.single().rows.first { it.id == 3L }.badge.label)
+        // run 3 finished, and the slower run 2 (lower id) only now matches the default statuses
+        data.runs = { RunsPage(listOf(run(5), run(4), run(3), run(2), run(1))) }
+        registered.getValue(Topic.RUNS)()
+        assertEquals(listOf(5L, 4L, 3L, 2L, 1L), ids(vm))
+        assertEquals(UiText.Res(R.string.history_badge_ok), vm.state.value.groups.single().rows.first { it.id == 3L }.badge.label)
+    }
+
+    @Test fun refreshDropsLoadedRowsInsideTheFirstPageThatNoLongerMatch() = runTest {
+        val data = FakeData().apply { runs = { RunsPage(listOf(run(5), run(4), run(3))) } }
+        val vm = vm(data)
+        advanceUntilIdle()
+        data.runs = { RunsPage(listOf(run(5), run(3))) }
+        registered.getValue(Topic.RUNS)()
+        assertEquals(listOf(5L, 3L), ids(vm))
     }
 
     @Test fun refreshWithAGapReplacesTheList() = runTest {

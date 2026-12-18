@@ -1,6 +1,12 @@
 package es.secre.nav
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.util.Consumer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -19,6 +25,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +55,12 @@ val LocalTabBottomPadding = staticCompositionLocalOf { 180.dp }
 
 /** Single place for transient messages (`SecreSnackbarHost`). */
 val LocalSnackbarHost = staticCompositionLocalOf { SnackbarHostState() }
+
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext.findComponentActivity()
+    else -> null
+}
 
 private fun NavDestination?.tabKey(): TabKey? =
     this?.hierarchy?.firstNotNullOfOrNull { d -> TabKey.entries.firstOrNull { d.hasRoute(it.route::class) } }
@@ -84,21 +97,32 @@ fun SecreShell(graph: AppGraph) {
 
     val context = LocalContext.current
 
+    // singleTop activity: a deep link (`secre://voice?...`) for an already running app lands here, not in onCreate.
+    DisposableEffect(navController, context) {
+        val activity = context.findComponentActivity()
+        val listener = Consumer<Intent> { navController.handleDeepLink(it) }
+        activity?.addOnNewIntentListener(listener)
+        onDispose { activity?.removeOnNewIntentListener(listener) }
+    }
+
     // Any unpair (REST 401 today, WebSocket in slice 4): show Unpaired(reason) with an empty back stack.
     LaunchedEffect(graph) {
         graph.session.unpairEvents.collect { reason ->
             navController.navigate(Unpaired(reason.name)) { popUpTo(navController.graph.id) { inclusive = true } }
         }
     }
+    // Resolved in composition (lint: LocalContextGetResourceValueCall); formatted when the event arrives.
+    val pairingSuccess = stringResource(R.string.pairing_success)
+    val unpairOffline = stringResource(R.string.settings_unpair_offline)
     LaunchedEffect(graph) {
         graph.pairedAnnouncements.collect { name ->
-            snackbarHost.showSnackbar(context.getString(R.string.pairing_success, name))
+            snackbarHost.showSnackbar(pairingSuccess.format(name))
         }
     }
 
     LaunchedEffect(graph) {
         graph.unpairNotices.collect { name ->
-            snackbarHost.showSnackbar(context.getString(R.string.settings_unpair_offline, name), duration = SnackbarDuration.Long)
+            snackbarHost.showSnackbar(unpairOffline.format(name), duration = SnackbarDuration.Long)
         }
     }
 

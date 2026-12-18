@@ -1,18 +1,11 @@
 package es.secre.core.net
 
-import java.time.Clock
-import java.time.Instant
-
 /**
  * Pure state machine behind the connection banner (prd2 section 9). Not thread-safe: the driver feeds it from
  * one coroutine. It never probes by itself; each [on] returns a [Decision] the driver executes.
  */
-class ConnectionMonitor(private val clock: Clock) {
+class ConnectionMonitor {
     var state: Conn = Conn.CHECKING
-        private set
-
-    /** When [state] last changed (injected clock). */
-    var since: Instant = clock.instant()
         private set
 
     private var internet = true
@@ -40,7 +33,7 @@ class ConnectionMonitor(private val clock: Clock) {
                 return if (shouldProbeOnTick(input)) probe() else decision()
             }
             ConnInput.RequestFailed -> {
-                if (!networkUsable) return decision()
+                if (!networkUsable || !foreground) return decision()
                 requestFailed = true
                 return if (state == Conn.OK || state == Conn.CHECKING) probe() else decision()
             }
@@ -104,7 +97,6 @@ class ConnectionMonitor(private val clock: Clock) {
     private fun set(next: Conn) {
         if (next != state) {
             state = next
-            since = clock.instant()
         }
     }
 

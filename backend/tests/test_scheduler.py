@@ -150,10 +150,11 @@ def test_fire_publishes_the_event_and_upserts_state(settings, clock, conn):
 
 
 def test_a_full_bus_drops_the_fire_but_explains_it_in_the_history(settings, clock, conn, caplog):
-    app, sched = make(settings, clock)
-    sched.bus = EventBus(maxsize=1)
+    app, _ = make(settings, clock)
     touches = []
-    sched._touch = lambda *topics: touches.append(topics)
+    sched = AssistantScheduler(
+        EventBus(maxsize=1), app.state.pool, clock, app.state.registry, touch=lambda *t: touches.append(t)
+    )
 
     async def go():
         sched.bus.publish(MagicMock(spec=[]))  # fills the queue

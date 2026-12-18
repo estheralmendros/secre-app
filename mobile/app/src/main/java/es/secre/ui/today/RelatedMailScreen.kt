@@ -47,11 +47,12 @@ fun RelatedMailScreen(graph: AppGraph, onBack: () -> Unit, onEmail: (Long) -> Un
                 item { StateBox(StateKind.Empty, stringResource(R.string.related_empty)) }
             }
             items(items, key = { it.id }) { mail ->
+                val noSubject = stringResource(R.string.inbox_no_subject)
                 ListCard(
                     tile = { SenderTile(Initials.of(mail.fromName, mail.fromAddr), SenderColor.of(mail.fromAddr)) },
                     title = mail.fromName?.takeIf { it.isNotBlank() } ?: mail.fromAddr,
                     trailing = mail.receivedAt?.let(times::cardTime),
-                    lines = listOf(CardLine(mail.subject)),
+                    lines = listOf(CardLine(mail.subject.ifBlank { noSubject })),
                     onClick = { onEmail(mail.id) },
                 )
             }

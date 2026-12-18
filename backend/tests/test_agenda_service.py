@@ -38,7 +38,7 @@ async def _slot():
 
 
 class Env:
-    def __init__(self, tmp_path, clock, router, **cfg):
+    def __init__(self, tmp_path, clock, router, touch=None, **cfg):
         self.path = tmp_path / "assistant.db"
         c = db.connect(self.path)
         db.migrate(c)
@@ -62,6 +62,7 @@ class Env:
             notifier=self.notifier,
             clock=clock,
             http=self.http,
+            **({} if touch is None else {"touch": touch}),
         )
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
@@ -102,8 +103,8 @@ def router():
 def make_env(tmp_path, clock, router):
     envs = []
 
-    def make(**cfg):
-        e = Env(tmp_path, clock, router, **cfg)
+    def make(touch=None, **cfg):
+        e = Env(tmp_path, clock, router, touch=touch, **cfg)
         envs.append(e)
         return e
 
@@ -131,10 +132,11 @@ def test_sync_writes_rows_and_status(make_env, clock):
 
 
 def test_sync_touches_the_calendar_topic_when_rows_changed(make_env):
-    e = make_env()
     touches = []
-    e.svc._touch = lambda *topics: touches.append(topics)
+    e = make_env(touch=lambda *topics: touches.append(topics))
     assert run(e.svc.sync()) is True
+    assert touches == [("calendar",)]
+    assert run(e.svc.sync()) is True  # identical content: no second hint
     assert touches == [("calendar",)]
 
 

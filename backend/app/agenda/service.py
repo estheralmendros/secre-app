@@ -199,10 +199,9 @@ class CalendarService:
         now: dt.datetime,
     ) -> None:
         with self._pool.connection() as conn:
-            before = conn.total_changes
             with db.transaction(conn):
-                store.replace_window(conn, calendar_id, events, window[0], window[1], now)
-            if conn.total_changes != before:
+                changed = store.replace_window(conn, calendar_id, events, window[0], window[1], now)
+            if changed:
                 self._touch("calendar")
 
     async def _finish(self, now: dt.datetime, ok: bool, error: tuple[str, str] | None) -> None:

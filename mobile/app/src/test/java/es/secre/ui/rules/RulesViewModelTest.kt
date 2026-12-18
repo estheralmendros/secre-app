@@ -1,5 +1,7 @@
 package es.secre.ui.rules
 
+import es.secre.R
+import es.secre.ui.common.UiText
 import es.secre.core.api.ApiError
 import es.secre.core.api.ApiException
 import es.secre.core.api.ContextDto
@@ -10,6 +12,7 @@ import es.secre.core.api.RulesPage
 import es.secre.core.api.RunItem
 import es.secre.core.api.RunsPage
 import es.secre.core.live.RefreshRegistration
+import es.secre.ui.FakeRegistration
 import es.secre.core.live.Topic
 import es.secre.ui.common.LoadError
 import java.time.Clock
@@ -56,15 +59,6 @@ class RulesViewModelTest {
         override suspend fun toggle(id: String): RuleItem = toggle.also { calls += "toggle:$id" }.invoke(id)
     }
 
-    private class FakeRegistration : RefreshRegistration {
-        var visible: Boolean? = null
-        var closed = false
-        override fun setVisible(visible: Boolean) { this.visible = visible }
-        override suspend fun reloadNow(topics: Set<Topic>) {}
-        override fun isStale(topic: Topic) = false
-        override fun close() { closed = true }
-    }
-
     private val registration = FakeRegistration()
     private var registered: Map<Topic, suspend () -> Unit> = emptyMap()
 
@@ -95,7 +89,7 @@ class RulesViewModelTest {
         val s = vm.state.value
         assertFalse(s.loading)
         assertNull(s.error)
-        assertEquals("1 de 2 activas", s.subtitle)
+        assertEquals(UiText.Plural(R.plurals.rules_subtitle_active, 2, listOf(1, 2)), s.subtitle)
         assertEquals(listOf("a", "b"), s.cards.map { it.id })
         assertEquals(listOf("x.yml"), s.invalid.map { it.file })
         assertTrue(s.why.isEmpty())
@@ -157,7 +151,7 @@ class RulesViewModelTest {
         advanceUntilIdle()
         vm.toggle("a")
         assertFalse(vm.state.value.cards.first { it.id == "a" }.enabled) // flipped before the response
-        assertEquals("0 de 2 activas", vm.state.value.subtitle)
+        assertEquals(UiText.Plural(R.plurals.rules_subtitle_active, 2, listOf(0, 2)), vm.state.value.subtitle)
         runCurrent()
         gate.complete(RuleItem("a", description = "Server title", enabled = false, `when` = "email.received"))
         advanceUntilIdle()
@@ -175,7 +169,7 @@ class RulesViewModelTest {
         vm.toggle("a")
         advanceUntilIdle()
         assertTrue(vm.state.value.cards.first { it.id == "a" }.enabled)
-        assertEquals("1 de 2 activas", vm.state.value.subtitle)
+        assertEquals(UiText.Plural(R.plurals.rules_subtitle_active, 2, listOf(1, 2)), vm.state.value.subtitle)
         assertEquals(listOf<RulesEvent>(RulesEvent.ToggleFailed(LoadError.Message("Corrige el fichero."))), events)
     }
 

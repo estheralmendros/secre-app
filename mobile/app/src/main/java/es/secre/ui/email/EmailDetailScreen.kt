@@ -153,7 +153,7 @@ private fun Fields(model: EmailDetailModel) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (field.value.isNotEmpty()) Text(field.value, style = SecreType.body, color = colors.onSurface)
+                    field.value.text().takeIf { it.isNotEmpty() }?.let { value -> Text(value, style = SecreType.body, color = colors.onSurface) }
                     field.chips.forEach { Chip(it) }
                 }
             }
