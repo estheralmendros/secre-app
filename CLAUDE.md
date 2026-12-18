@@ -19,7 +19,7 @@ Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (
 | `make test` | `pytest backend/tests` + `test-deploy` (`bash -n` + shellcheck on `deploy/**/*.sh`, each `deploy/tests/test_*.sh`) |
 | `make lint` / `make format` | ruff check + format --check / format + check --fix |
 | `make deploy` | `test` + `lint`, then `deploy/deploy.sh` (rsync, snapshot, migrate, restart, health poll); PowerShell: `.\deploy\deploy.ps1 -PiHost <pi> [-SkipChecks]` |
-| `make mobile-test` / `make mobile-build` | Android (`mobile/`, JDK + SDK; not in `make test`/`deploy`): `./gradlew test` / `assembleDebug` |
+| `make test-mobile` / `make apk` | Android (`mobile/`, JDK + SDK; not in `make test`/`deploy`): JVM tests / signed `mobile/dist/secre-<ver>.apk` + SHA-256 (key: `SECRE_KEYSTORE*` env or `mobile/keystore.properties`; fails unsigned) |
 | `make test-pi-compat` | optional (docker): tests on Python 3.11 + SQLite 3.40 |
 
 Single test: `cd backend && .venv/Scripts/python -m pytest tests/test_auth.py -k lockout`.
@@ -52,7 +52,7 @@ backend/app/
   agenda/        google, oauth, store, service, plugin (read-only sync; `calendar.summary|free_slots|next`)
   voice/         normalize, commands (`commands.yml`; pure), dispatcher (`app.state.voice`; runs as `voice:<id>`)
 backend/tests/   conftest.py: FakeClock, settings, app, client, paired_client
-mobile/          Android app "Secre" (Kotlin + Compose, `es.secre`; `versionName` from `version.txt`): `core/{api,auth,net,live,time,speech}` (`RePair`, WS + `RefreshCoordinator`), pure `domain/`, `signals/` (geofence store + `GeofenceManager`/queue seams, no-op until prd5), `nav/`, `AppGraph` (manual DI), `ui/{theme,components,common,pairing,today,inbox,search,rules,settings,lists,email,editor,history,mode,voice}`. Per screen: `*Data` interface (fake seam) + `Api*Data`, pure `*Presenter`, `*ViewModel` (refresh topics), `*Screen`
+mobile/          Android app "Secre" (Kotlin + Compose, `es.secre`; `versionName` from `version.txt`): `core/{api,auth,net,live,time,speech}` (`RePair`, WS), pure `domain/`, `signals/` (real pipeline: receivers -> `SignalStore` DataStore queue -> `SendWorker`), `quick/` (widget, shortcut, tile), `nav/`, `AppGraph` (manual DI), `ui/*` per screen. Per screen: `*Data` interface (fake seam) + `Api*Data`, pure `*Presenter`, `*ViewModel` (refresh topics), `*Screen`
 deploy/          assistant.service, hardening/, *.example, assistant-cli.sh, ntfy/server.yml, setup/deploy/remote_deploy/check_assistant_exposure scripts, INSTALL.md, tests/test_*.sh
 ```
 
@@ -74,7 +74,7 @@ deploy/          assistant.service, hardening/, *.example, assistant-cli.sh, ntf
   Ruff: line 110, `py311`. Runtime deps: exactly the 12 of `requirements.txt` (closure pinned in `constraints.txt`;
   regenerate on change). One uvicorn worker, `MemoryMax=150M`.
 - Line endings: LF everywhere (`.gitattributes`); the Pi runs `deploy/`.
-- Mobile: UI strings Spanish in `strings.xml` (none hard-coded); no business logic in the app (presentation, transport policy only); `cleartext` off, no CAMERA permission, token only Keystore-encrypted; geofence coordinates stay on the phone.
+- Mobile: WS `changed` topics (`changes.py` `TOPICS`) are a public contract; UI strings Spanish in `strings.xml` (none hard-coded); no business logic in the app (presentation, transport policy only); `cleartext` off, no CAMERA permission, token only Keystore-encrypted; geofence coordinates stay on the phone.
 - `search.db` is a separate, rebuildable SQLite file (own migrations in `app/search/migrations/`); search reads `emails`/`events`, never writes `assistant.db`.
 
 ## Extending (for later features)

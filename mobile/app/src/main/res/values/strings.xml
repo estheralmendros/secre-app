@@ -323,6 +323,14 @@
     <string name="settings_signals_last">Ãšltima enviada: %1$s</string>
     <string name="settings_signals_paused_pair">Pausado: el telÃ©fono no estÃ¡ emparejado</string>
     <string name="settings_signals_paused_pi">Esperando conexiÃ³n con la Pi</string>
+    <string name="settings_signals_error_ssid">No puedo leer el nombre de la Wi-Fi: necesito la ubicación «Permitir siempre» y la ubicación del sistema activada.</string>
+    <string name="settings_signals_error_geofence">La ubicación del sistema está desactivada</string>
+    <string name="widget_dictate_label">Secre · Dictar</string>
+    <string name="widget_dictate_text">Dictar a Secre</string>
+    <string name="widget_dictate_description">Dicta una orden a Secre con un toque</string>
+    <string name="shortcut_dictate_short">Dictar</string>
+    <string name="shortcut_dictate_long">Dictar a Secre</string>
+    <string name="tile_dictate_label">Dictar</string>
     <string name="settings_section_about">Acerca de</string>
     <string name="settings_versions">Secre %1$s Â· Pi %2$s</string>
     <string name="settings_version_unknown">â€”</string>

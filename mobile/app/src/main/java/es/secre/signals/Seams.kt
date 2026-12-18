@@ -8,9 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /*
- * Seams between Ajustes (prd4) and the background signal pipeline (prd5). prd5 replaces the no-op
- * implementations wired in `AppGraph` (GeofenceManager, SignalQueue) and keeps the DataStore-backed
- * stores; none of these interfaces needs to change.
+ * Seams between Ajustes (prd4) and the background signal pipeline (prd5). The pipeline implements them
+ * (`RegisteringGeofenceManager`, `StoreSignalQueue`); the no-op versions stay as defaults and test fakes.
  */
 
 /** Local geofences (phone only, never sent to the Pi). */
@@ -36,13 +35,20 @@ object NoopGeofenceManager : GeofenceManager {
 enum class SignalPause { NOT_PAIRED, WAITING_FOR_PI }
 
 /** `LastSent` of prd5 section 5 (`key` = ssid for Wi-Fi, place for geofences). */
-data class LastSentSignal(val type: String, val key: String?, val at: Instant)
+@kotlinx.serialization.Serializable
+data class LastSentSignal(
+    val type: String,
+    val key: String?,
+    @kotlinx.serialization.Serializable(with = es.secre.core.api.InstantSerializer::class) val at: Instant,
+)
 
 data class SignalQueueStatus(
     val pending: Int = 0,
     val oldest: Instant? = null,
     val lastSent: LastSentSignal? = null,
     val pause: SignalPause? = null,
+    /** `SignalState.lastError` code (see [SignalErrors]); Ajustes maps the actionable ones to a Spanish line. */
+    val error: String? = null,
 )
 
 /** prd5 `SignalStore` (read side) and `SendScheduler.kick()` as seen by Ajustes. */

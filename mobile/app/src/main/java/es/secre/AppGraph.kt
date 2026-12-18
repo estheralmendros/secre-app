@@ -1,6 +1,8 @@
 package es.secre
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.ConnectivityManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -25,12 +27,31 @@ import es.secre.core.net.bannerFor
 import es.secre.core.net.isRequestFailure
 import es.secre.signals.DataStoreGeofenceStore
 import es.secre.signals.DataStoreSignalSettings
+import es.secre.signals.ClearingGeofenceStore
+import es.secre.signals.DataStoreSignalStore
 import es.secre.signals.EmptySignalQueue
+import es.secre.signals.StoreSignalQueue
 import es.secre.signals.GeofenceManager
 import es.secre.signals.GeofenceStore
 import es.secre.signals.InMemoryGeofenceStore
 import es.secre.signals.InMemorySignalSettings
 import es.secre.signals.NoopGeofenceManager
+import es.secre.signals.AndroidNextAlarm
+import es.secre.signals.AndroidSsidReader
+import es.secre.signals.AndroidVpnCheck
+import es.secre.signals.ApiSignalPoster
+import es.secre.signals.GeofenceRefreshScheduler
+import es.secre.signals.PlayGeofenceRegistrar
+import es.secre.signals.RegisteringGeofenceManager
+import es.secre.signals.SendLoop
+import es.secre.signals.SendScheduler
+import es.secre.signals.SettingsSignalGate
+import es.secre.signals.SignalIntake
+import es.secre.signals.SignalLifecycle
+import es.secre.signals.SignalPipeline
+import es.secre.signals.VpnMonitor
+import es.secre.signals.WifiMonitor
+import es.secre.signals.WorkManagerBackend
 import es.secre.signals.SignalQueue
 import es.secre.signals.SignalSettings
 import es.secre.ui.components.BannerUi
@@ -79,6 +100,8 @@ class AppGraph(
     val geofenceManager: GeofenceManager = NoopGeofenceManager,
     val signalQueue: SignalQueue = EmptySignalQueue,
     val signalSettings: SignalSettings = InMemorySignalSettings(),
+    /** Builds the background pipeline once [api] exists (receivers and workers reach it through the Application). */
+    signalsFactory: ((AppGraph) -> SignalPipeline)? = null,
 ) {
     /** Resolved lazily from the stored pairing, so it works before and after pairing. */
     val api: ApiClient = ApiClient(
@@ -87,6 +110,8 @@ class AppGraph(
         http = http,
         json = SecreJson,
     )
+    /** prd5 background pipeline (receivers, workers, registrations); null in tests. */
+    val signals: SignalPipeline? = signalsFactory?.invoke(this)
     val session = SessionGate(tokenStore, scope)
     val pairing = PairingRepository(api, tokenStore, serverUrlMemory, clock)
 
@@ -157,6 +182,12 @@ class AppGraph(
 
     private var started = false
 
+    /** Registers Wi-Fi/VPN callbacks, geofences, the daily refresh and the alarm memory (app start, permission grants). */
+    fun registerSignals() {
+        val lifecycle = signals?.lifecycle ?: return
+        scope.launch { lifecycle.registerAll() }
+    }
+
     /** Starts the connection driver, the banner mapping and the WebSocket; [foreground] is fed by `SecreApp`. */
     fun start() {
         if (started) return
@@ -195,10 +226,48 @@ class AppGraph(
                 }
             }
             val signals = PreferenceDataStoreFactory.create(scope = scope) { context.preferencesDataStoreFile("secre_signals") }
+            val signalStore = DataStoreSignalStore(signals)
+            val clock = Clock.systemUTC()
+            val settings = DataStoreSignalSettings(signals)
+            val scheduler = SendScheduler(WorkManagerBackend(context))
+            val geofenceStore = ClearingGeofenceStore(DataStoreGeofenceStore(signals), signalStore)
+            val geofences = RegisteringGeofenceManager(
+                geofenceStore, signalStore, PlayGeofenceRegistrar(context),
+                hasPermission = {
+                    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+                        context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+                },
+                clock = clock,
+            )
             return AppGraph(
-                store, store, http, Clock.systemUTC(), scope, AndroidNetworkObserver(cm), openTailscale,
-                geofenceStore = DataStoreGeofenceStore(signals),
-                signalSettings = DataStoreSignalSettings(signals),
+                store, store, http, clock, scope, AndroidNetworkObserver(cm), openTailscale,
+                geofenceStore = geofenceStore,
+                geofenceManager = geofences,
+                signalQueue = StoreSignalQueue(signalStore, store.paired.map { it != null }, scheduler),
+                signalSettings = settings,
+                signalsFactory = { graph ->
+                    val gate = SettingsSignalGate(settings) { store.paired.value != null }
+                    val vpn = AndroidVpnCheck(context)
+                    val intake = SignalIntake(signalStore, gate, clock, scheduler)
+                    val nextAlarm = AndroidNextAlarm(context)
+                    SignalPipeline(
+                        intake = intake,
+                        store = signalStore,
+                        sendLoop = SendLoop(signalStore, ApiSignalPoster(graph.api), vpn, gate, clock),
+                        lifecycle = SignalLifecycle(
+                            registrations = listOf(WifiMonitor(context), VpnMonitor(context), GeofenceRefreshScheduler(context)),
+                            geofences = geofences,
+                            alarm = nextAlarm,
+                            intake = intake,
+                            store = signalStore,
+                            kicker = scheduler,
+                            vpn = vpn,
+                        ),
+                        geofences = geofences,
+                        ssid = AndroidSsidReader(context),
+                        nextAlarm = nextAlarm,
+                    )
+                },
             )
         }
     }

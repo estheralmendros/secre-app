@@ -11,7 +11,7 @@ val versionText: String = rootProject.file("../version.txt").readText().trim()
 val versionParts: List<Int> = versionText.split(".").map { it.toInt() }
 require(versionParts.size == 3) { "version.txt must be X.Y.Z, got '$versionText'" }
 
-// Release signing: env vars first, then mobile/keystore.properties; absent => unsigned release.
+// Release signing: env vars first, then mobile/keystore.properties; absent => release tasks fail (never unsigned).
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -19,7 +19,7 @@ val keystoreProps = Properties().apply {
 fun signingValue(env: String, prop: String): String? =
     System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(prop)?.takeIf { it.isNotBlank() }
 
-val releaseStoreFile = signingValue("SECRE_KEYSTORE_FILE", "storeFile")
+val releaseStoreFile = signingValue("SECRE_KEYSTORE", "storeFile")
 val releaseStorePassword = signingValue("SECRE_KEYSTORE_PASSWORD", "storePassword")
 val releaseKeyAlias = signingValue("SECRE_KEY_ALIAS", "keyAlias")
 val releaseKeyPassword = signingValue("SECRE_KEY_PASSWORD", "keyPassword")
@@ -36,6 +36,8 @@ android {
         versionCode = versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
         versionName = versionText
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The static launcher shortcut must target this build's package (the debug build has a suffix).
+        resValue("string", "shortcut_target_package", "es.secre")
     }
 
     signingConfigs {
@@ -52,6 +54,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            resValue("string", "shortcut_target_package", "es.secre.debug")
         }
         release {
             isMinifyEnabled = true
@@ -64,6 +67,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     compileOptions {
@@ -77,6 +81,17 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+// Debug builds and unit tests work without signing; any release task without it fails up front.
+gradle.taskGraph.whenReady {
+    val releaseRequested = allTasks.any { it.project == project && it.name.contains("Release") }
+    if (releaseRequested && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is not configured. Set SECRE_KEYSTORE, SECRE_KEYSTORE_PASSWORD, SECRE_KEY_ALIAS and " +
+                "SECRE_KEY_PASSWORD, or create mobile/keystore.properties from keystore.properties.example."
+        )
     }
 }
 

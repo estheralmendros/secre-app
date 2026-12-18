@@ -22,7 +22,7 @@ data class GeofenceRowUi(val place: String, val detail: String, val unknownToPi:
 
 data class NetworkRowUi(val ssid: String, val mapping: String)
 
-data class QueueUi(val pending: String, val lastSent: String?, val pause: SignalPause?)
+data class QueueUi(val pending: String, val lastSent: String?, val pause: SignalPause?, val error: String? = null)
 
 /** Copy of the Ajustes rows that depends on data (the static labels live in `strings.xml`). */
 class SettingsPresenter(private val clock: Clock) {
@@ -75,7 +75,7 @@ class SettingsPresenter(private val clock: Clock) {
             "Pendientes: ${status.pending}$oldest"
         }
         val last = status.lastSent?.let { "${lastSentWhat(it)} ${relative.relative(it.at)}" }
-        return QueueUi(pending, last, status.pause)
+        return QueueUi(pending, last, status.pause, status.error)
     }
 
     private fun lastSentWhat(s: LastSentSignal): String = when (s.type) {

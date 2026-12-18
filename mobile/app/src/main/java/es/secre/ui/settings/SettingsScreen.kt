@@ -54,6 +54,7 @@ import es.secre.BuildConfig
 import es.secre.R
 import es.secre.core.speech.AndroidDictation
 import es.secre.nav.LocalSnackbarHost
+import es.secre.signals.SignalErrors
 import es.secre.signals.SignalPause
 import es.secre.ui.common.LoadError
 import es.secre.ui.common.text
@@ -100,14 +101,21 @@ fun SettingsScreen(graph: AppGraph, onBack: () -> Unit, onRePair: (oldDeviceId: 
     var tick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(vm) {
         tick++
+        graph.registerSignals() // "Permitir siempre" is granted in the system settings: no callback
         vm.setVisible(true)
         onPauseOrDispose { vm.setVisible(false) }
     }
     var micDenied by rememberSaveable { mutableStateOf(false) }
     val inputs = remember(tick, micDenied) { readPermissionInputs(context, micDenied) }
 
-    val fineLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val backgroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val fineLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        tick++
+        if (granted) graph.registerSignals()
+    }
+    val backgroundLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        tick++
+        if (granted) graph.registerSignals()
+    }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         tick++
         val activity = context.findActivity()
@@ -478,6 +486,10 @@ private fun SignalsSection(state: SettingsUiState, vm: SettingsViewModel) {
             MutedText(
                 stringResource(if (it == SignalPause.NOT_PAIRED) R.string.settings_signals_paused_pair else R.string.settings_signals_paused_pi),
             )
+        }
+        when (state.queue.error) {
+            SignalErrors.WIFI_SSID_UNREADABLE -> WarningLine(stringResource(R.string.settings_signals_error_ssid))
+            SignalErrors.GEOFENCE_NOT_AVAILABLE -> WarningLine(stringResource(R.string.settings_signals_error_geofence))
         }
         val label = stringResource(R.string.settings_signals_switch)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

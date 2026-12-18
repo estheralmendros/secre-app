@@ -229,6 +229,35 @@ env var or unit setting.
    must always ring; system alerts always ring. Expiries are silent (no `context.changed`), and two rules
    on `context.changed` that set each other's mode can loop.
 
+## Android app (Secre)
+
+The app replaces the Tasker profiles and the Tasker voice task. It needs no new Pi package, secret or setting.
+
+1. **Prerequisites**: the Tailscale app connected to the tailnet with the allowed login, and the ntfy app
+   subscribed as today (push notifications stay on ntfy). Android 14 or later.
+2. **Build** (on the PC, JDK 17+ and the Android SDK via `ANDROID_HOME` or `mobile/local.properties`): create the
+   signing key once, outside the repo, and back it up (updates must be signed with the same key):
+   `keytool -genkeypair -v -keystore ~/secre-release.jks -alias secre -keyalg RSA -keysize 4096 -validity 10000`.
+   Give it to the build with `SECRE_KEYSTORE` (path), `SECRE_KEYSTORE_PASSWORD`, `SECRE_KEY_ALIAS`,
+   `SECRE_KEY_PASSWORD`, or copy `mobile/keystore.properties.example` to the git-ignored
+   `mobile/keystore.properties` (env wins). Then `make apk` runs the JVM tests and writes
+   `mobile/dist/secre-X.Y.Z.apk` and prints its SHA-256; without signing it fails and builds nothing.
+3. **Install**: `adb install -r mobile/dist/secre-X.Y.Z.apk`, or copy the file to the phone and allow
+   "Instalar apps desconocidas" for the file manager.
+4. **Pair**: `sudo assistant-cli pair --name <phone>` on the Pi, then "Escanear código QR" in the app (or type the
+   code by hand).
+5. **Permission checklist** (Ajustes shows each item with a button): location "Permitir siempre" (geofences),
+   microphone, battery exemption ("Sin restricciones"), and the Spanish on-device speech model.
+6. **Geofences**: one per place listed in `places` of `context.yml` (`casa`, `oficina`...): in Ajustes create it
+   from the current location, using the exact place name. Coordinates stay on the phone. The app reports Wi-Fi
+   connections (the SSID needs location permission; `<unknown ssid>` is never sent), geofence enter/exit and
+   alarm dismissals while closed, and replays what it could not send (up to 12 h) when Tailscale is back.
+7. **Updates**: install the new APK over the old one, signed with the same key (otherwise uninstall and
+   pair again). After an update, reboot or force-stop Android may not deliver signals until the app is opened
+   once; a force-stop also cancels its geofences until then.
+8. **Tasker**: once the app works, turn off the Tasker profiles from "Phone signals" above (otherwise each
+   signal arrives twice).
+
 ## API notes: WebSocket `changed` (public contract)
 
 Besides `notification` messages, authenticated sockets on `/ws` receive

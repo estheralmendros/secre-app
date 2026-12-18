@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="dictate"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_dictate"
+        android:shortcutShortLabel="@string/shortcut_dictate_short"
+        android:shortcutLongLabel="@string/shortcut_dictate_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="secre://voice?autostart=true"
+            android:targetPackage="@string/shortcut_target_package"
+            android:targetClass="es.secre.MainActivity" />
+    </shortcut>
+</shortcuts>

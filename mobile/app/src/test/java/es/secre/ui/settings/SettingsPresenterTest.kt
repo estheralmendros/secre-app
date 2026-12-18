@@ -85,6 +85,10 @@ class SettingsPresenterTest {
         assertNull(q.pause)
     }
 
+    @Test fun queueCarriesTheLastError() {
+        assertEquals("GEOFENCE_NOT_AVAILABLE", p.queue(SignalQueueStatus(error = "GEOFENCE_NOT_AVAILABLE")).error)
+    }
+
     @Test fun pendingQueueShowsTheOldest() {
         val q = p.queue(SignalQueueStatus(pending = 3, oldest = at("2026-12-17T10:48:00Z")))
         assertEquals("Pendientes: 3 (la más antigua hace 12 min)", q.pending)

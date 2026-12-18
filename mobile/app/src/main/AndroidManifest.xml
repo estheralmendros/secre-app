@@ -3,9 +3,12 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Geofences (Ajustes, prd4 1.2) and "Usar mi ubicación actual"; background location for the prd5 pipeline. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- Checklist row "Sin optimización de batería" (sideloaded app, no Play policy). -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -42,6 +45,41 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="secre" android:host="voice" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Background signals (prd5): PendingIntent targets are not exported; only the system broadcasts below are. -->
+        <receiver android:name=".signals.WifiReceiver" android:exported="false" />
+        <receiver android:name=".signals.VpnReceiver" android:exported="false" />
+        <receiver android:name=".signals.GeofenceReceiver" android:exported="false" />
+        <receiver android:name=".signals.AlarmReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.action.NEXT_ALARM_CLOCK_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".signals.SignalBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Quick access to dictation (prd5 section 7). -->
+        <receiver android:name=".quick.DictationWidgetReceiver" android:exported="false" android:label="@string/widget_dictate_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dictation_widget_info" />
+        </receiver>
+        <service
+            android:name=".quick.DictateTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_mic"
+            android:label="@string/tile_dictate_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

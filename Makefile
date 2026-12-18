@@ -10,10 +10,10 @@ VENV := backend/.venv
 VBIN = $(if $(wildcard $(VENV)/Scripts),$(VENV)/Scripts,$(VENV)/bin)
 PY = $(VBIN)/python
 
-.PHONY: help install dev test test-backend test-deploy test-pi-compat lint format deploy mobile-test mobile-build
+.PHONY: help install dev test test-backend test-deploy test-pi-compat lint format deploy test-mobile apk mobile-test mobile-build
 
 help:
-	@echo "make install | dev | test | test-backend | test-deploy | lint | format | deploy | test-pi-compat | mobile-test | mobile-build"
+	@echo "make install | dev | test | test-backend | test-deploy | lint | format | deploy | test-pi-compat | test-mobile | apk | mobile-test | mobile-build"
 
 install:
 	@test -n "$(PYTHON)" || { echo "Python >= 3.11 not found (set PYTHON=...)"; exit 1; }
@@ -66,7 +66,16 @@ test-pi-compat:
 			-c constraints.txt -r requirements.txt -r requirements-dev.txt; \
 		python -m pytest -q -p no:cacheprovider tests'
 
-# Android app (needs JDK + Android SDK; deliberately not part of `make test`/`make deploy`).
+# Android app (needs JDK 17+ and the Android SDK; deliberately not part of `make test`/`make deploy`).
+test-mobile:
+	cd mobile && ./gradlew --no-daemon testDebugUnitTest
+
+# Signed release APK -> mobile/dist/secre-<version>.apk. Gradle fails clearly when signing is not configured
+# (env SECRE_KEYSTORE* or mobile/keystore.properties); see mobile/build_apk.sh.
+apk:
+	bash mobile/build_apk.sh
+
+# Kept from earlier slices: all variants' unit tests / debug APK.
 mobile-test:
 	cd mobile && ./gradlew test
 
