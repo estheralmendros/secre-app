@@ -2,6 +2,31 @@
 
 Every release has an entry here; `backend/tests/test_version.py` checks that `version.txt` has one.
 
+## 0.6.0
+
+Mobile app "Secre": an Android app (Kotlin + Compose, Android 14+) that replaces the Tasker profiles and the
+Tasker voice task, plus the server additions it needs. No migration and no new backend dependency.
+
+- App screens: Hoy (mode, summary, next meeting, VIP mail, related mail), Bandeja (levels with counts,
+  quick VIP/mute actions with undo), Buscar (debounced search with highlights and dictation), Reglas (toggle,
+  invalid files, "Por qué pasó esto", rule editor, run history), Listas, email detail, a voice sheet with
+  on-device Spanish dictation, a mode sheet and Ajustes (pairing by QR or by hand, re-pair, unpair, devices,
+  places, networks, permission checklist, version check against the Pi).
+- Phone signals: Wi-Fi connections, geofence enter/exit (places from `context.yml`, coordinates stay on the
+  phone) and alarm dismissals are queued on the phone and sent while the app is closed; what could not be
+  sent is replayed for up to 12 h when Tailscale is back. A home screen widget, a launcher shortcut and a
+  Quick Settings tile open the voice sheet.
+- Live updates: the WebSocket sends coalesced `changed` hints (topics `inbox`, `calendar`, `rules`, `runs`,
+  `context`, `lists`, at most one message per second), a public contract the app refreshes from. A calendar
+  resync that changes nothing sends no hint.
+- API: inbox `counts`, `GET /api/v1/inbox/{id}` with the rule `match`, `POST /api/v1/lists/{name}/values`
+  (add/remove), `GET /api/v1/calendar/next`, `last_run` on rules, a `status` filter on runs, and `networks`,
+  `places` and `override_max_hours` in the context. The `muted` list also takes exact addresses.
+- Build: `make test-mobile` (JVM tests) and `make apk` (signed release APK in `mobile/dist/` with its
+  SHA-256; it fails rather than build unsigned). The app version comes from `version.txt`.
+- Docs: `deploy/INSTALL.md` has an "Android app (Secre)" section; host-specific details were removed from the
+  documentation ahead of publishing the repository.
+
 ## 0.5.0
 
 Phone signals: the phone reports Wi-Fi, location and alarm events and sends dictated Spanish text; the Pi keeps
