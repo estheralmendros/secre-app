@@ -1,4 +1,4 @@
-"""Reused SQLite connections: pool behaviour (mirrors the finance app's test_db_pool)."""
+"""Reused SQLite connections: pool behaviour."""
 
 import sqlite3
 import threading

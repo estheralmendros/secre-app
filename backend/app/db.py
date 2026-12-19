@@ -1,4 +1,4 @@
-"""SQLite access: connections, pool, numbered SQL migrations, write transactions (mirrors the finance app)."""
+"""SQLite access: connections, pool, numbered SQL migrations, write transactions."""
 
 from __future__ import annotations
 

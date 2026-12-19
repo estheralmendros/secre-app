@@ -1,10 +1,11 @@
 # CLAUDE.md
 
 Personal assistant service ("Asistente", Spanish UI/messages): FastAPI + SQLite event bus, YAML rules engine,
-scheduler, ntfy/WebSocket notifications, pairing, encrypted backups. Runs on the same
-Raspberry Pi as the finance app (`D:\proyectos\bank`) behind `tailscale serve` (:8443 API, :8444 ntfy), fully separate (own user, dirs, DB, unit).
+scheduler, ntfy/WebSocket notifications, pairing, encrypted backups. Runs on a Raspberry Pi shared with other
+services, behind `tailscale serve` (:8443 API, :8444 ntfy), fully separate (own user, dirs, DB, unit).
 
-**Local-only personal repo:** no git remotes. Never push, never create PRs. Specs (git-ignored) live in
+**Public repo (GitHub):** push or create PRs only when asked. Host-specific and private details stay out of tracked
+files: they live in the git-ignored `CLAUDE.local.md`. Specs (git-ignored) live in
 `specs/<feature>/` : `prd.md` context, `prd2.md`.. parts, `implementation-notes.md` built/deviations.
 
 **Version**: `version.txt` is the single source; `backend/app/__init__.py` reads it into `__version__`
@@ -96,8 +97,8 @@ fixed (keep-last-valid is only for side files).
 
 ## Hard rules (never violate)
 
-- The finance app lives on the same Pi: never touch ufw, unattended-upgrades, journald, sshd, Wi-Fi power
-  save, `bank-netwatch`, the hardware watchdog, or anything under `/opt/bank`, `/etc/bank`, `/var/lib/bank`.
+- The Pi is shared with other services: never touch ufw, unattended-upgrades, journald, sshd, Wi-Fi power
+  save, the hardware watchdog, or the other services' files and units (`CLAUDE.local.md`).
   No new firewall rules. Never run Docker on the Pi.
 - Never bind `0.0.0.0`/`[::]` (127.0.0.1 only). Never use Funnel, `tailscale serve reset` or `--https=443`.
 - Never delete mail, never EXPUNGE, never set `\Seen`, never move or label into Trash/Spam/Junk; email secrets
@@ -105,7 +106,6 @@ fixed (keep-last-valid is only for side files).
 - The calendar is read-only (scope `calendar.readonly`): never create, edit or delete events; its secrets only in
   `/etc/assistant/calendar.yml`.
 - Search folders are read-only for the assistant and never under `/home`; never index email bodies.
-- Never edit or read `D:\proyectos\bank` from here except as a read-only reference.
 
 ## Restore a backup
 

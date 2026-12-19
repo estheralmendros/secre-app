@@ -1,11 +1,10 @@
 # Installing the assistant on the Raspberry Pi
 
-The assistant runs next to the finance app on the same Pi and the same Tailscale node, as a fully separate
+The assistant can share the Pi and its Tailscale node with other services; it runs as a fully separate
 app (user `assistant`, `/opt/assistant`, `/var/lib/assistant`, `/etc/assistant`, unit `assistant`).
 
 ```
-Phone/PC --HTTPS--> tailscale serve :443  -> 127.0.0.1:8000  finance app (untouched)
-                    tailscale serve :8443 -> 127.0.0.1:8001  assistant API
+Phone/PC --HTTPS--> tailscale serve :8443 -> 127.0.0.1:8001  assistant API
                     tailscale serve :8444 -> 127.0.0.1:8002  ntfy
 ```
 
@@ -155,7 +154,7 @@ settings live in `/etc/assistant/search.yml` (`root:assistant`, mode 640; create
    then `sudo systemctl restart assistant`. A file with an error makes the service refuse to start; the
    journal names the file and key.
 4. **First index**: happens in the next night window (`night_cron`, 02:30 by default). To start it now:
-   `sudo assistant-cli search-reindex --now` (heavy: niced, but avoid doing it during finance-app jobs).
+   `sudo assistant-cli search-reindex --now` (heavy: niced, but avoid doing it during other heavy jobs on the Pi).
    Follow it with `sudo assistant-cli search-status` or `GET /api/v1/search/status`.
 5. **Mail and events** are indexed automatically within 5 minutes of the first start; no setup.
 6. **Searching**: `GET /api/v1/search?q=...` with the phone token; syntax: words (prefix, accents and

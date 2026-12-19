@@ -42,7 +42,7 @@ read, never changed. Email bodies are never indexed.
 - Config: `/etc/assistant/search.yml` (path set by `ASSISTANT_SEARCH_CONFIG`) lists the document folders (name,
   absolute path, ignore globs), extensions, size/text/page limits and the night window (`night_cron`, Madrid time).
   Without the file, or with it fully commented, only emails and events are searched. Folders under `/home`,
-  `/root`, `/tmp`, the assistant's own dirs or the finance app's dirs are refused, and so are nested or duplicate
+  `/root`, `/tmp`, the assistant's own dirs or other apps' dirs are refused, and so are nested or duplicate
   folders. An unmounted folder is a normal state.
 - Index: a separate, rebuildable `search.db` (path set by `ASSISTANT_SEARCH_DB`, own migrations, SQLite FTS5).
   It is not in the backup. Extraction covers md, txt, pdf (new `pypdf` dependency) and docx, with bounds against
